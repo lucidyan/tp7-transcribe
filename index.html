@@ -44,10 +44,30 @@
                 </div>
             </div>
 
+            <!-- Playback Control -->
+            <div id="playback-section" class="section hidden">
+                <h2>TP-7 Playback</h2>
+                <div class="tp7-player">
+                    <div class="tp7-controls">
+                        <button id="tp7-play-btn" class="transport-btn">▶</button>
+                        <button id="tp7-stop-btn" class="transport-btn">⏹</button>
+                    </div>
+                    <div class="tp7-timeline">
+                        <input type="range" id="tp7-seek" min="0" max="100" value="0">
+                        <div class="tp7-time">
+                            <span id="tp7-current">0:00</span> / <span id="tp7-duration">--:--</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Transfer & Transcribe -->
             <div class="section">
                 <h2>Transfer & Transcribe</h2>
-                <button id="transcribe-btn" class="transcribe-btn" disabled>Transcribe</button>
+                <div class="button-group" style="margin-bottom: 12px;">
+                    <button id="transfer-btn" class="primary" disabled style="flex:1;">Transfer</button>
+                    <button id="transcribe-btn" class="primary" disabled style="flex:1;">Transcribe</button>
+                </div>
                 <div class="progress-bar" id="progress">
                     <div class="fill" id="progress-fill"></div>
                 </div>
@@ -55,11 +75,18 @@
 
             <!-- Result -->
             <div id="result-section" class="section hidden">
-                <h2>Transcription</h2>
+                <div class="result-header">
+                    <h2>Transcription</h2>
+                    <div class="result-actions">
+                        <button id="download-btn" class="small-btn" title="Download WAV">WAV</button>
+                        <button id="copy-btn" class="small-btn" title="Copy text">Copy</button>
+                    </div>
+                </div>
                 <div class="transcription" id="transcription"></div>
                 <div class="player" id="player">
                     <div class="player-controls">
                         <button class="play-btn" id="play-btn">▶</button>
+                        <button class="stop-btn" id="stop-btn">⏹</button>
                         <span class="time-display">
                             <span id="current-time">0:00</span> / <span id="total-time">0:00</span>
                         </span>

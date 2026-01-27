@@ -22,6 +22,14 @@ let isPlaying = false;
 let startTime = 0;
 let pausedAt = 0;
 let words = [];
+let transcriptionText = '';
+let lastWavBlob = null;
+let tp7Playing = false;
+let tp7FileDuration = 0; // seconds
+let tp7MaxPosition = 0; // track max seen position to estimate duration
+let tp7CurrentPosition = 0; // current position in seconds
+let transferredFilename = null; // track which file was transferred
+let transferredSamples = null; // cached transferred audio samples
 
 // DOM Elements
 const apiKeyInput = document.getElementById('api-key');
@@ -29,6 +37,7 @@ const saveKeyBtn = document.getElementById('save-key');
 const connectBtn = document.getElementById('connect-btn');
 const refreshBtn = document.getElementById('refresh-btn');
 const disconnectBtn = document.getElementById('disconnect-btn');
+const transferBtn = document.getElementById('transfer-btn');
 const transcribeBtn = document.getElementById('transcribe-btn');
 const statusEl = document.getElementById('status');
 const statusText = document.getElementById('status-text');
@@ -38,7 +47,16 @@ const logEl = document.getElementById('log');
 const progressFill = document.getElementById('progress-fill');
 const resultSection = document.getElementById('result-section');
 const transcriptionEl = document.getElementById('transcription');
+const copyBtn = document.getElementById('copy-btn');
+const downloadBtn = document.getElementById('download-btn');
 const playBtn = document.getElementById('play-btn');
+const stopBtn = document.getElementById('stop-btn');
+const playbackSection = document.getElementById('playback-section');
+const tp7PlayBtn = document.getElementById('tp7-play-btn');
+const tp7StopBtn = document.getElementById('tp7-stop-btn');
+const tp7Seek = document.getElementById('tp7-seek');
+const tp7Current = document.getElementById('tp7-current');
+const tp7Duration = document.getElementById('tp7-duration');
 const currentTimeEl = document.getElementById('current-time');
 const totalTimeEl = document.getElementById('total-time');
 const timeline = document.getElementById('timeline');
@@ -132,13 +150,6 @@ function handleNotification(event) {
     const pktType = data[0];
     const payload = data.slice(1);
 
-    // Log all received packets for debugging
-    if (pktType === 0x01) {
-        // MIDI packet - show hex
-        const hex = Array.from(data.slice(0, 50)).map(b => b.toString(16).padStart(2, '0')).join('');
-        log(`MIDI: ${hex}...`);
-    }
-
     if (pktType === 0x02) { // DATA_FIRST
         packets.push({ type: 2, payload: payload });
         if (packets.length <= 3) {
@@ -152,9 +163,13 @@ function handleNotification(event) {
             setProgress(Math.min(90, packets.length / 50));
         }
     } else if (pktType === 0x01) { // MIDI
-        // Look for TRACK_EVENT with filename
-        for (let i = 10; i < Math.min(25, data.length); i++) {
-            if (data[i] === 0x4b) {
+        // Parse MIDI events - look through packet for event markers
+        // Format: [01][ts_hi][ts_lo][f0 00 20 76 19 40 40 00 7f 00][event][data...][ts][f7]
+        for (let i = 3; i < data.length - 5; i++) {
+            const evt = data[i];
+
+            // TRACK_EVENT (0x4B) - file info
+            if (evt === 0x4b) {
                 const cleaned = [];
                 for (let j = i + 1; j < data.length; j++) {
                     if (data[j] < 0x80 && data[j] !== 0xF7) {
@@ -165,12 +180,42 @@ function handleNotification(event) {
                 const idx = str.indexOf('recor');
                 if (idx >= 0) {
                     pathBytes = cleaned.slice(idx);
-                    // Clean filename (remove nulls)
                     const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
                     currentFilename = cleanName;
-                    log(`File detected: ${cleanName}`, 'success');
+                    log(`File: ${cleanName}`, 'success');
                     filenameEl.textContent = cleanName;
                     fileInfo.classList.remove('hidden');
+                }
+                break;
+            }
+
+            // POSITION_EVENT (0x4D) - playback position
+            if (evt === 0x4d && i + 4 < data.length) {
+                // Position is 4 bytes, 7-bit encoded (like MIDI)
+                const pos = data[i+1] | (data[i+2] << 7) | (data[i+3] << 14) | (data[i+4] << 21);
+                const seconds = pos / 16000;
+
+                // Track max position to estimate duration
+                if (pos > tp7MaxPosition) {
+                    tp7MaxPosition = pos;
+                    // Estimate duration as max seen + some buffer
+                    if (tp7FileDuration === 0 || seconds > tp7FileDuration * 0.9) {
+                        tp7FileDuration = seconds + 60; // Add 1 min buffer
+                        tp7Duration.textContent = '~' + formatTime(tp7FileDuration);
+                    }
+                }
+
+                updateTp7Time(seconds);
+                break;
+            }
+
+            // PLAYBACK_STATE (0x4E) - play/stop
+            if (evt === 0x4e && i + 1 < data.length) {
+                const wasPlaying = tp7Playing;
+                tp7Playing = (data[i+1] === 1);
+                tp7PlayBtn.textContent = tp7Playing ? '⏸' : '▶';
+                if (wasPlaying && !tp7Playing) {
+                    log('TP-7: Stopped');
                 }
                 break;
             }
@@ -209,6 +254,7 @@ async function connect() {
         connectBtn.classList.add('hidden');
         refreshBtn.classList.remove('hidden');
         disconnectBtn.classList.remove('hidden');
+        playbackSection.classList.remove('hidden');
 
         // Start session - send START_SESSION (0x40)
         await sleep(500);
@@ -222,7 +268,7 @@ async function connect() {
         await sleep(3000);
 
         if (pathBytes) {
-            transcribeBtn.disabled = false;
+            updateButtonStates();
         } else {
             log('No file detected. Make sure TP-7 has a recording selected.', 'error');
         }
@@ -239,8 +285,22 @@ function onDisconnected() {
     connectBtn.classList.remove('hidden');
     refreshBtn.classList.add('hidden');
     disconnectBtn.classList.add('hidden');
+    playbackSection.classList.add('hidden');
+    transferBtn.disabled = true;
     transcribeBtn.disabled = true;
     characteristic = null;
+    tp7Playing = false;
+    tp7PlayBtn.textContent = '▶';
+}
+
+// Update button states based on current state
+function updateButtonStates() {
+    // Transfer available if connected with file, and not already transferred this file
+    const canTransfer = pathBytes && currentFilename !== transferredFilename;
+    transferBtn.disabled = !canTransfer;
+
+    // Transcribe available only if we have transferred samples
+    transcribeBtn.disabled = !transferredSamples;
 }
 
 function disconnect() {
@@ -251,6 +311,56 @@ function disconnect() {
 
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// TP-7 Playback Control
+async function tp7Play() {
+    if (!characteristic) return;
+    log('TP-7: Play');
+    await characteristic.writeValueWithoutResponse(frame(cmd(0x50, Date.now() & 0xFF)));
+    tp7Playing = true;
+    tp7PlayBtn.textContent = '⏸';
+}
+
+async function tp7Stop() {
+    if (!characteristic) return;
+
+    if (!tp7Playing && tp7CurrentPosition > 0) {
+        // Double-stop: reset to beginning
+        log('TP-7: Reset to start');
+        await tp7SeekTo(0);
+        tp7CurrentPosition = 0;
+        updateTp7Time(0);
+        return;
+    }
+
+    log('TP-7: Stop');
+    await characteristic.writeValueWithoutResponse(frame(cmd(0x51, Date.now() & 0xFF)));
+    tp7Playing = false;
+    tp7PlayBtn.textContent = '▶';
+}
+
+async function tp7SeekTo(seconds) {
+    if (!characteristic) return;
+    // SET_POSITION = 0x4C, position in samples at 16kHz
+    const samples = Math.floor(seconds * 16000);
+    // Encode as 4 bytes (7-bit safe)
+    const args = [
+        samples & 0x7F,
+        (samples >> 7) & 0x7F,
+        (samples >> 14) & 0x7F,
+        (samples >> 21) & 0x7F
+    ];
+    log(`TP-7: Seek to ${formatTime(seconds)}`);
+    await characteristic.writeValueWithoutResponse(frame(cmd(0x4C, Date.now() & 0xFF, args)));
+}
+
+function updateTp7Time(seconds) {
+    tp7CurrentPosition = seconds;
+    tp7Current.textContent = formatTime(seconds);
+    if (tp7FileDuration > 0) {
+        tp7Seek.value = (seconds / tp7FileDuration) * 100;
+    }
 }
 
 // Transfer audio from TP-7
@@ -266,21 +376,26 @@ async function transferAudio() {
     log('Requesting audio data...');
     await characteristic.writeValueWithoutResponse(frame(cmd(0x46, 3, [0, 0, 0, 0, 0, 0x7f, 0x7f, 0x7f, 0x7f])));
 
-    // Wait for transfer
+    // Wait for transfer (longer stall timeout for slower BLE)
     let lastCount = 0;
     let stall = 0;
-    for (let i = 0; i < 300; i++) {
-        await sleep(1000);
+    for (let i = 0; i < 600; i++) {
+        await sleep(500);
         if (packets.length !== lastCount) {
             lastCount = packets.length;
             stall = 0;
         } else {
             stall++;
-            if (stall > 5 && packets.length > 0) break;
+            // Wait 10 stalls (5 sec) before considering done
+            if (stall > 10 && packets.length > 0) break;
         }
     }
 
-    log(`Transfer complete: ${packets.length} packets`, 'success');
+    // Log packet stats
+    const firstPkts = packets.filter(p => p.type === 2).length;
+    const contPkts = packets.filter(p => p.type === 3).length;
+    const totalBytes = packets.reduce((sum, p) => sum + p.payload.length, 0);
+    log(`Transfer: ${packets.length} pkts (${firstPkts} FIRST + ${contPkts} CONT), ${Math.round(totalBytes/1024)}KB`, 'success');
     setProgress(95);
 
     // Close transfer
@@ -315,35 +430,53 @@ function decodeAudio() {
     let start = 0;
     while (start < audioData.length && audioData[start] === 0) start++;
 
-    // ADPCM header: predictor (2 bytes) + index (1 byte)
-    let pred = (audioData[start + 1] << 8) | audioData[start];
+    // ADPCM header: predictor (2 bytes LE) + index (1 byte)
+    let pred = audioData[start] | (audioData[start + 1] << 8); // Little endian
     if (pred >= 32768) pred -= 65536; // Signed
     let idx = Math.min(88, Math.max(0, audioData[start + 2]));
+    let step = STEP_TABLE[idx];
 
-    // Decode
+    // Decode (matching Python exactly)
     const samples = [];
     for (let i = start + 3; i < audioData.length; i++) {
         const byte = audioData[i];
         for (let nibbleIdx = 0; nibbleIdx < 2; nibbleIdx++) {
             const delta = nibbleIdx === 0 ? (byte >> 4) & 0xF : byte & 0xF;
             idx = Math.max(0, Math.min(88, idx + INDEX_TABLE[delta]));
-            const step = STEP_TABLE[idx];
+            // Use OLD step for diff calculation
             let diff = step >> 3;
             if (delta & 4) diff += step;
             if (delta & 2) diff += step >> 1;
             if (delta & 1) diff += step >> 2;
             pred = Math.max(-32768, Math.min(32767, pred + (delta & 8 ? -diff : diff)));
+            // Update step for NEXT iteration
+            step = STEP_TABLE[idx];
             samples.push(pred);
         }
     }
 
-    // Normalize (reduce gain to match original levels)
-    const rms = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length);
+    // Audio fixes (from our analysis in logs/comparison_report.md):
+    // BLE audio has: ~6.7x higher RMS, DC offset, 3.37% clipping
+
+    // 1. Remove DC offset
+    const mean = samples.reduce((sum, s) => sum + s, 0) / samples.length;
+    const dcRemoved = samples.map(s => s - mean);
+
+    // 2. Normalize gain (reduce ~6.7x to match original RMS ~2000)
+    const rms = Math.sqrt(dcRemoved.reduce((sum, s) => sum + s * s, 0) / dcRemoved.length);
     const targetRms = 2000;
     const scale = targetRms / rms;
-    const normalized = samples.map(s => Math.max(-32768, Math.min(32767, Math.round(s * scale))));
+    const normalized = dcRemoved.map(s => Math.max(-32768, Math.min(32767, Math.round(s * scale))));
 
-    log(`Decoded ${normalized.length} samples (${(normalized.length / 16000).toFixed(1)}s)`);
+    // Log stats
+    const newRms = Math.sqrt(normalized.reduce((sum, s) => sum + s * s, 0) / normalized.length);
+    const clipping = normalized.filter(s => Math.abs(s) >= 32767).length / normalized.length * 100;
+    // Update duration for TP-7 player
+    tp7FileDuration = normalized.length / 16000;
+    tp7Duration.textContent = formatTime(tp7FileDuration);
+
+    log(`Decoded ${normalized.length} samples (${formatTime(tp7FileDuration)})`);
+    log(`DC: ${mean.toFixed(0)}, RMS: ${rms.toFixed(0)}→${newRms.toFixed(0)}, Clip: ${clipping.toFixed(1)}%`);
 
     return normalized;
 }
@@ -405,6 +538,9 @@ async function transcribe(wavBlob) {
     formData.append('model', 'whisper-1');
     formData.append('response_format', 'verbose_json');
     formData.append('timestamp_granularities[]', 'word');
+    formData.append('timestamp_granularities[]', 'segment');
+    // Prompt with punctuation encourages model to use punctuation
+    formData.append('prompt', 'Hello, welcome. This is a transcription with proper punctuation, commas, and periods.');
 
     try {
         const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
@@ -433,26 +569,19 @@ async function transcribe(wavBlob) {
 
 // Display transcription with word timestamps
 function displayTranscription(result, samples) {
+    // Store full text with punctuation for copying
+    transcriptionText = result?.text || '';
+
     if (!result || !result.words) {
-        transcriptionEl.textContent = result?.text || 'No transcription available';
+        transcriptionEl.textContent = transcriptionText || 'No transcription available';
         return;
     }
 
     words = result.words;
     const duration = samples.length / 16000;
 
-    // Create word spans
-    transcriptionEl.innerHTML = '';
-    words.forEach((word, i) => {
-        const span = document.createElement('span');
-        span.className = 'word';
-        span.textContent = word.word + ' ';
-        span.dataset.index = i;
-        span.dataset.start = word.start;
-        span.dataset.end = word.end;
-        span.addEventListener('click', () => seekTo(word.start));
-        transcriptionEl.appendChild(span);
-    });
+    // Show full text with punctuation (not individual words which lack punctuation)
+    transcriptionEl.textContent = transcriptionText;
 
     // Create timeline markers
     timelineWords.innerHTML = '';
@@ -470,9 +599,12 @@ function displayTranscription(result, samples) {
     resultSection.classList.remove('hidden');
 }
 
-// Setup Web Audio
+// Setup Web Audio (iOS compatible)
 function setupAudio(samples, duration) {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    // Create context lazily on first play for iOS compatibility
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
     audioBuffer = audioContext.createBuffer(1, samples.length, 16000);
     const channelData = audioBuffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) {
@@ -481,9 +613,10 @@ function setupAudio(samples, duration) {
 
     totalTimeEl.textContent = formatTime(duration);
     updateTimeDisplay();
+    log(`Audio: ${formatTime(duration)} (${samples.length} samples)`);
 }
 
-function play() {
+async function play() {
     if (!audioBuffer) return;
 
     if (isPlaying) {
@@ -491,7 +624,10 @@ function play() {
         return;
     }
 
-    audioContext.resume();
+    // iOS requires resume on user gesture
+    if (audioContext.state === 'suspended') {
+        await audioContext.resume();
+    }
     sourceNode = audioContext.createBufferSource();
     sourceNode.buffer = audioBuffer;
     sourceNode.connect(audioContext.destination);
@@ -517,6 +653,18 @@ function pause() {
     sourceNode.stop();
     isPlaying = false;
     playBtn.textContent = '▶';
+}
+
+function stop() {
+    if (isPlaying) {
+        sourceNode.stop();
+        isPlaying = false;
+    }
+    pausedAt = 0;
+    playBtn.textContent = '▶';
+    updateTimeDisplay();
+    timelineProgress.style.width = '0%';
+    timelineCursor.style.left = '0%';
 }
 
 function seekTo(time) {
@@ -579,26 +727,45 @@ timeline.addEventListener('click', (e) => {
     seekTo(pct * audioBuffer.duration);
 });
 
-// Main transcribe flow
+// Transfer audio from TP-7
+async function runTransfer() {
+    transferBtn.disabled = true;
+
+    try {
+        const samples = await transferAudio();
+        transferredSamples = samples;
+        transferredFilename = currentFilename;
+
+        // Create WAV blob for later
+        lastWavBlob = createWavBlob(samples);
+
+        log(`Transfer complete: ${currentFilename}`, 'success');
+        updateButtonStates();
+
+    } catch (err) {
+        log(`Transfer error: ${err.message}`, 'error');
+        transferBtn.disabled = false;
+    }
+}
+
+// Transcribe transferred audio
 async function runTranscribe() {
+    if (!transferredSamples) {
+        log('No audio transferred yet', 'error');
+        return;
+    }
+
     transcribeBtn.disabled = true;
 
     try {
-        // Transfer audio
-        const samples = await transferAudio();
-
-        // Create WAV
-        const wavBlob = createWavBlob(samples);
-
-        // Transcribe
-        const result = await transcribe(wavBlob);
+        const result = await transcribe(lastWavBlob);
 
         if (result) {
-            displayTranscription(result, samples);
+            displayTranscription(result, transferredSamples);
         }
 
     } catch (err) {
-        log(`Error: ${err.message}`, 'error');
+        log(`Transcribe error: ${err.message}`, 'error');
     }
 
     transcribeBtn.disabled = false;
@@ -611,7 +778,8 @@ async function refreshTrack() {
     pathBytes = null;
     currentFilename = null;
     fileInfo.classList.add('hidden');
-    transcribeBtn.disabled = true;
+    transferBtn.disabled = true;
+    transcribeBtn.disabled = !transferredSamples;
 
     log('Refreshing track info...');
     await characteristic.writeValueWithoutResponse(frame(cmd(0x40, Date.now() & 0xFF)));
@@ -619,18 +787,62 @@ async function refreshTrack() {
     await sleep(2000);
 
     if (pathBytes) {
-        transcribeBtn.disabled = false;
+        updateButtonStates();
         log('Track refreshed', 'success');
     } else {
         log('No file detected. Change track on TP-7 and try again.', 'error');
     }
 }
 
+// Copy transcription
+function copyTranscription() {
+    if (!transcriptionText) return;
+    navigator.clipboard.writeText(transcriptionText).then(() => {
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
+    });
+}
+
+// Download WAV
+function downloadWav() {
+    if (!lastWavBlob) return;
+    const url = URL.createObjectURL(lastWavBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (currentFilename || 'tp7_audio') + '.wav';
+    a.click();
+    URL.revokeObjectURL(url);
+}
+
 // Event listeners
 connectBtn.addEventListener('click', connect);
 refreshBtn.addEventListener('click', refreshTrack);
 disconnectBtn.addEventListener('click', disconnect);
+transferBtn.addEventListener('click', runTransfer);
 transcribeBtn.addEventListener('click', runTranscribe);
 playBtn.addEventListener('click', play);
+stopBtn.addEventListener('click', stop);
+copyBtn.addEventListener('click', copyTranscription);
+downloadBtn.addEventListener('click', downloadWav);
+tp7PlayBtn.addEventListener('click', () => {
+    if (tp7Playing) {
+        tp7Stop();
+    } else {
+        tp7Play();
+    }
+});
+tp7StopBtn.addEventListener('click', tp7Stop);
+tp7Seek.addEventListener('input', () => {
+    if (tp7FileDuration > 0) {
+        const seconds = (tp7Seek.value / 100) * tp7FileDuration;
+        tp7Current.textContent = formatTime(seconds);
+    }
+});
+tp7Seek.addEventListener('change', () => {
+    if (tp7FileDuration > 0) {
+        const seconds = (tp7Seek.value / 100) * tp7FileDuration;
+        tp7SeekTo(seconds);
+    }
+});
 
 log('Ready. Connect to TP-7 to begin.');

@@ -198,6 +198,70 @@ button.primary:hover:not(:disabled) {
     background: currentColor;
 }
 
+/* TP-7 Player */
+.tp7-player {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.tp7-controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+}
+
+.transport-btn {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: var(--bg);
+}
+
+.transport-btn:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+}
+
+.tp7-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.tp7-timeline input[type="range"] {
+    width: 100%;
+    height: 8px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--border);
+    border-radius: 4px;
+    outline: none;
+}
+
+.tp7-timeline input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+}
+
+.tp7-time {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    font-family: var(--font-mono);
+    color: var(--text-dim);
+}
+
 /* Transcribe button - big and prominent */
 .transcribe-btn {
     width: 100%;
@@ -264,17 +328,39 @@ button.primary:hover:not(:disabled) {
     color: var(--success);
 }
 
+/* Result header */
+.result-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.result-header h2 {
+    margin-bottom: 0;
+}
+
+.result-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.small-btn {
+    padding: 6px 12px;
+    font-size: 0.75rem;
+}
+
 /* Transcription Display */
 .transcription {
-    line-height: 1.8;
-    font-size: 1rem;
-    padding: 16px;
+    line-height: 2;
+    font-size: 1.1rem;
+    font-family: Georgia, 'Times New Roman', serif;
+    padding: 20px;
     background: var(--bg);
     border-radius: 6px;
-    min-height: 80px;
-    max-height: 250px;
+    min-height: 100px;
+    max-height: 300px;
     overflow-y: auto;
-    white-space: pre-wrap;
 }
 
 .transcription .word {
@@ -320,9 +406,21 @@ button.primary:hover:not(:disabled) {
     background: var(--surface);
 }
 
-.play-btn:hover {
+.play-btn:hover, .stop-btn:hover {
     background: var(--accent);
     border-color: var(--accent);
+}
+
+.stop-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: var(--surface);
 }
 
 .time-display {
