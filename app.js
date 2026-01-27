@@ -1,18 +1,9 @@
 // TP-7 Transcriber - BLE Audio Transfer + OpenAI Whisper
 // =====================================================
 
-// TP-7 BLE UUIDs
-// BLE MIDI Service (standard)
-const BLE_MIDI_SERVICE = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';
-// TE Custom Characteristic for audio transfer
-const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
-// Try these as potential service UUIDs
-const POTENTIAL_SERVICES = [
-    '36a339c2-991a-486a-acfe-c840b39ae499', // Same as characteristic
-    '03b80e5a-ede8-4b33-a751-6ce34ec4c700', // BLE MIDI
-    '0000180a-0000-1000-8000-00805f9b34fb', // Device Info
-    '00001800-0000-1000-8000-00805f9b34fb', // Generic Access
-];
+// TP-7 BLE UUIDs (from protocol documentation)
+const TE_CUSTOM_SERVICE = 'cc12911c-ce96-4100-9db2-35b1b534d5cf';  // TE Custom Service
+const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';   // TE Custom Characteristic
 
 // ADPCM decoding tables
 const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
@@ -179,10 +170,10 @@ async function connect() {
     try {
         log('Scanning for TP-7...');
 
-        // Request device with optional services for discovery
+        // Request device with TE Custom Service
         bleDevice = await navigator.bluetooth.requestDevice({
             filters: [{ namePrefix: 'TP-7' }],
-            optionalServices: POTENTIAL_SERVICES
+            optionalServices: [TE_CUSTOM_SERVICE]
         });
 
         bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
@@ -190,46 +181,11 @@ async function connect() {
         log('Connecting...');
         const server = await bleDevice.gatt.connect();
 
-        // Try to find the TE service/characteristic
-        log('Discovering services...');
-        let service = null;
-        let foundCharacteristic = null;
+        log('Getting TE Custom Service...');
+        const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
 
-        try {
-            // First try: service UUID = characteristic UUID (TE pattern)
-            service = await server.getPrimaryService(TE_CHARACTERISTIC);
-            foundCharacteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
-        } catch (e) {
-            log('Primary service not found, scanning all services...');
-            // Fallback: scan all services
-            const services = await server.getPrimaryServices();
-            log(`Found ${services.length} services`);
-
-            for (const svc of services) {
-                log(`Service: ${svc.uuid}`);
-                try {
-                    const chars = await svc.getCharacteristics();
-                    for (const char of chars) {
-                        log(`  Char: ${char.uuid}`);
-                        if (char.uuid.toLowerCase() === TE_CHARACTERISTIC.toLowerCase()) {
-                            service = svc;
-                            foundCharacteristic = char;
-                            log(`Found TE characteristic in service ${svc.uuid}`, 'success');
-                            break;
-                        }
-                    }
-                } catch (charErr) {
-                    // Some services may not be readable
-                }
-                if (foundCharacteristic) break;
-            }
-        }
-
-        if (!foundCharacteristic) {
-            throw new Error('TE characteristic not found. Make sure TP-7 is in BLE mode.');
-        }
-
-        characteristic = foundCharacteristic;
+        log('Getting TE Characteristic...');
+        characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
 
         await characteristic.startNotifications();
         characteristic.addEventListener('characteristicvaluechanged', handleNotification);
