@@ -27,13 +27,13 @@ let words = [];
 const apiKeyInput = document.getElementById('api-key');
 const saveKeyBtn = document.getElementById('save-key');
 const connectBtn = document.getElementById('connect-btn');
+const refreshBtn = document.getElementById('refresh-btn');
 const disconnectBtn = document.getElementById('disconnect-btn');
 const transcribeBtn = document.getElementById('transcribe-btn');
 const statusEl = document.getElementById('status');
 const statusText = document.getElementById('status-text');
 const fileInfo = document.getElementById('file-info');
 const filenameEl = document.getElementById('filename');
-const fileMetaEl = document.getElementById('file-meta');
 const logEl = document.getElementById('log');
 const progressFill = document.getElementById('progress-fill');
 const resultSection = document.getElementById('result-section');
@@ -55,6 +55,9 @@ if (!navigator.bluetooth) {
 const savedKey = localStorage.getItem('openai-api-key');
 if (savedKey) {
     apiKeyInput.value = savedKey;
+} else {
+    // Open settings section if no key saved
+    apiKeyInput.closest('details').open = true;
 }
 
 // Save API key
@@ -204,6 +207,7 @@ async function connect() {
         statusEl.classList.add('connected');
         statusText.textContent = `Connected: ${bleDevice.name}`;
         connectBtn.classList.add('hidden');
+        refreshBtn.classList.remove('hidden');
         disconnectBtn.classList.remove('hidden');
 
         // Start session - send START_SESSION (0x40)
@@ -233,6 +237,7 @@ function onDisconnected() {
     statusEl.classList.remove('connected');
     statusText.textContent = 'Disconnected';
     connectBtn.classList.remove('hidden');
+    refreshBtn.classList.add('hidden');
     disconnectBtn.classList.add('hidden');
     transcribeBtn.disabled = true;
     characteristic = null;
@@ -599,8 +604,31 @@ async function runTranscribe() {
     transcribeBtn.disabled = false;
 }
 
+// Refresh track info
+async function refreshTrack() {
+    if (!characteristic) return;
+
+    pathBytes = null;
+    currentFilename = null;
+    fileInfo.classList.add('hidden');
+    transcribeBtn.disabled = true;
+
+    log('Refreshing track info...');
+    await characteristic.writeValueWithoutResponse(frame(cmd(0x40, Date.now() & 0xFF)));
+
+    await sleep(2000);
+
+    if (pathBytes) {
+        transcribeBtn.disabled = false;
+        log('Track refreshed', 'success');
+    } else {
+        log('No file detected. Change track on TP-7 and try again.', 'error');
+    }
+}
+
 // Event listeners
 connectBtn.addEventListener('click', connect);
+refreshBtn.addEventListener('click', refreshTrack);
 disconnectBtn.addEventListener('click', disconnect);
 transcribeBtn.addEventListener('click', runTranscribe);
 playBtn.addEventListener('click', play);
