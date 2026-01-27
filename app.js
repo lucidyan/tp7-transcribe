@@ -41,7 +41,7 @@ const transferBtn = document.getElementById('transfer-btn');
 const transcribeBtn = document.getElementById('transcribe-btn');
 const statusEl = document.getElementById('status');
 const statusText = document.getElementById('status-text');
-const fileInfo = document.getElementById('file-info');
+const trackSection = document.getElementById('track-section');
 const filenameEl = document.getElementById('filename');
 const logEl = document.getElementById('log');
 const progressFill = document.getElementById('progress-fill');
@@ -51,7 +51,6 @@ const copyBtn = document.getElementById('copy-btn');
 const downloadBtn = document.getElementById('download-btn');
 const playBtn = document.getElementById('play-btn');
 const stopBtn = document.getElementById('stop-btn');
-const playbackSection = document.getElementById('playback-section');
 const tp7PlayBtn = document.getElementById('tp7-play-btn');
 const tp7StopBtn = document.getElementById('tp7-stop-btn');
 const tp7Seek = document.getElementById('tp7-seek');
@@ -168,12 +167,29 @@ function handleNotification(event) {
         for (let i = 3; i < data.length - 5; i++) {
             const evt = data[i];
 
-            // TRACK_EVENT (0x4B) - file info
+            // TRACK_EVENT (0x4B) - file info with duration
             if (evt === 0x4b) {
+                const eventData = data.slice(i + 1);
+
+                // Parse TrackInfo structure (from protocol analysis):
+                // sample_rate: 4 bytes LE, num_frames: 4 bytes LE, ...
+                if (eventData.length >= 12) {
+                    const sampleRate = eventData[0] | (eventData[1] << 8) | (eventData[2] << 16) | (eventData[3] << 24);
+                    const numFrames = eventData[4] | (eventData[5] << 8) | (eventData[6] << 16) | (eventData[7] << 24);
+
+                    // Validate and set duration
+                    if (sampleRate > 0 && numFrames > 0 && sampleRate < 100000) {
+                        tp7FileDuration = numFrames / sampleRate;
+                        tp7Duration.textContent = formatTime(tp7FileDuration);
+                        log(`Duration: ${formatTime(tp7FileDuration)} (${sampleRate}Hz, ${numFrames} frames)`);
+                    }
+                }
+
+                // Extract filename from path bytes
                 const cleaned = [];
-                for (let j = i + 1; j < data.length; j++) {
-                    if (data[j] < 0x80 && data[j] !== 0xF7) {
-                        cleaned.push(data[j]);
+                for (let j = 0; j < eventData.length; j++) {
+                    if (eventData[j] < 0x80 && eventData[j] !== 0xF7) {
+                        cleaned.push(eventData[j]);
                     }
                 }
                 const str = new TextDecoder().decode(new Uint8Array(cleaned));
@@ -184,7 +200,7 @@ function handleNotification(event) {
                     currentFilename = cleanName;
                     log(`File: ${cleanName}`, 'success');
                     filenameEl.textContent = cleanName;
-                    fileInfo.classList.remove('hidden');
+                    trackSection.classList.remove('hidden');
                 }
                 break;
             }
@@ -254,7 +270,7 @@ async function connect() {
         connectBtn.classList.add('hidden');
         refreshBtn.classList.remove('hidden');
         disconnectBtn.classList.remove('hidden');
-        playbackSection.classList.remove('hidden');
+        trackSection.classList.remove('hidden');
 
         // Start session - send START_SESSION (0x40)
         await sleep(500);
@@ -285,7 +301,7 @@ function onDisconnected() {
     connectBtn.classList.remove('hidden');
     refreshBtn.classList.add('hidden');
     disconnectBtn.classList.add('hidden');
-    playbackSection.classList.add('hidden');
+    trackSection.classList.add('hidden');
     transferBtn.disabled = true;
     transcribeBtn.disabled = true;
     characteristic = null;
@@ -580,8 +596,43 @@ function displayTranscription(result, samples) {
     words = result.words;
     const duration = samples.length / 16000;
 
-    // Show full text with punctuation (not individual words which lack punctuation)
-    transcriptionEl.textContent = transcriptionText;
+    // Build word spans with clickable timestamps
+    // Match words to full text to preserve punctuation
+    transcriptionEl.innerHTML = '';
+    let fullTextIdx = 0;
+
+    words.forEach((word, i) => {
+        const wordText = word.word;
+
+        // Find this word in full text (skip whitespace)
+        while (fullTextIdx < transcriptionText.length && /\s/.test(transcriptionText[fullTextIdx])) {
+            transcriptionEl.appendChild(document.createTextNode(transcriptionText[fullTextIdx]));
+            fullTextIdx++;
+        }
+
+        // Create clickable word span
+        const span = document.createElement('span');
+        span.className = 'word';
+        span.dataset.index = i;
+        span.dataset.start = word.start;
+        span.dataset.end = word.end;
+
+        // Get word with any trailing punctuation from full text
+        let endIdx = fullTextIdx;
+        while (endIdx < transcriptionText.length && !/\s/.test(transcriptionText[endIdx])) {
+            endIdx++;
+        }
+        span.textContent = transcriptionText.slice(fullTextIdx, endIdx);
+        fullTextIdx = endIdx;
+
+        span.addEventListener('click', () => seekTo(word.start));
+        transcriptionEl.appendChild(span);
+    });
+
+    // Add any remaining text
+    if (fullTextIdx < transcriptionText.length) {
+        transcriptionEl.appendChild(document.createTextNode(transcriptionText.slice(fullTextIdx)));
+    }
 
     // Create timeline markers
     timelineWords.innerHTML = '';
@@ -599,17 +650,14 @@ function displayTranscription(result, samples) {
     resultSection.classList.remove('hidden');
 }
 
-// Setup Web Audio (iOS compatible)
+// Store raw samples for lazy audio setup (iOS compatible)
+let pendingSamples = null;
+
+// Setup Web Audio (iOS compatible - defer context creation until user gesture)
 function setupAudio(samples, duration) {
-    // Create context lazily on first play for iOS compatibility
-    if (!audioContext) {
-        audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    audioBuffer = audioContext.createBuffer(1, samples.length, 16000);
-    const channelData = audioBuffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) {
-        channelData[i] = samples[i] / 32768;
-    }
+    // Store samples for later - actual AudioContext created on first play
+    pendingSamples = samples;
+    audioBuffer = null; // Will be created on play
 
     totalTimeEl.textContent = formatTime(duration);
     updateTimeDisplay();
@@ -617,17 +665,34 @@ function setupAudio(samples, duration) {
 }
 
 async function play() {
-    if (!audioBuffer) return;
+    if (!pendingSamples && !audioBuffer) return;
 
     if (isPlaying) {
         pause();
         return;
     }
 
+    // iOS: Create AudioContext on user gesture (first play)
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
     // iOS requires resume on user gesture
     if (audioContext.state === 'suspended') {
         await audioContext.resume();
     }
+
+    // Create buffer from pending samples if not yet done
+    if (!audioBuffer && pendingSamples) {
+        audioBuffer = audioContext.createBuffer(1, pendingSamples.length, 16000);
+        const channelData = audioBuffer.getChannelData(0);
+        for (let i = 0; i < pendingSamples.length; i++) {
+            channelData[i] = pendingSamples[i] / 32768;
+        }
+    }
+
+    if (!audioBuffer) return;
+
     sourceNode = audioContext.createBufferSource();
     sourceNode.buffer = audioBuffer;
     sourceNode.connect(audioContext.destination);
@@ -777,7 +842,7 @@ async function refreshTrack() {
 
     pathBytes = null;
     currentFilename = null;
-    fileInfo.classList.add('hidden');
+    // Track section stays visible, just update filename
     transferBtn.disabled = true;
     transcribeBtn.disabled = !transferredSamples;
 

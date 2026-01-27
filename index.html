@@ -34,19 +34,21 @@
                     </div>
                     <div class="button-group">
                         <button id="connect-btn" class="primary">Connect</button>
-                        <button id="refresh-btn" class="hidden">Refresh</button>
                         <button id="disconnect-btn" class="hidden">Disconnect</button>
                     </div>
                 </div>
-                <div id="file-info" class="file-info hidden">
-                    <span class="file-label">Current file:</span>
-                    <span class="filename" id="filename">-</span>
-                </div>
             </div>
 
-            <!-- Playback Control -->
-            <div id="playback-section" class="section hidden">
-                <h2>TP-7 Playback</h2>
+            <!-- Current Track -->
+            <div id="track-section" class="section hidden">
+                <h2>Current Track</h2>
+                <div class="track-header">
+                    <div class="track-info">
+                        <span class="filename" id="filename">-</span>
+                        <span class="track-duration" id="tp7-duration">--:--</span>
+                    </div>
+                    <button id="refresh-btn" class="small-btn">Refresh</button>
+                </div>
                 <div class="tp7-player">
                     <div class="tp7-controls">
                         <button id="tp7-play-btn" class="transport-btn">▶</button>
@@ -55,7 +57,7 @@
                     <div class="tp7-timeline">
                         <input type="range" id="tp7-seek" min="0" max="100" value="0">
                         <div class="tp7-time">
-                            <span id="tp7-current">0:00</span> / <span id="tp7-duration">--:--</span>
+                            <span id="tp7-current">0:00</span>
                         </div>
                     </div>
                 </div>

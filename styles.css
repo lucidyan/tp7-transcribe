@@ -198,6 +198,32 @@ button.primary:hover:not(:disabled) {
     background: currentColor;
 }
 
+/* Current Track */
+.track-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.track-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.track-info .filename {
+    font-family: var(--font-mono);
+    color: var(--accent);
+    font-size: 1rem;
+}
+
+.track-info .track-duration {
+    font-family: var(--font-mono);
+    color: var(--text-dim);
+    font-size: 0.85rem;
+}
+
 /* TP-7 Player */
 .tp7-player {
     display: flex;
@@ -498,16 +524,31 @@ button.primary:hover:not(:disabled) {
 
 /* Settings */
 .settings-content {
-    padding: 0 !important;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 
 .settings-content label {
     display: block;
     font-size: 0.8rem;
     color: var(--text-dim);
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     text-transform: uppercase;
     letter-spacing: 0.03em;
+}
+
+.settings-content .api-key-row {
+    flex-wrap: wrap;
+}
+
+@media (max-width: 400px) {
+    .settings-content .api-key-row {
+        flex-direction: column;
+    }
+    .settings-content .api-key-row button {
+        width: 100%;
+    }
 }
 
 /* File Info */
