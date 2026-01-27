@@ -4,23 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>TP-7 Transcriber</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
     <div class="container">
         <header>
             <h1><span>TP-7</span> Transcriber</h1>
-            <p class="subtitle">Transfer audio via Bluetooth and transcribe with OpenAI Whisper</p>
+            <p class="subtitle">Transfer audio via BLE and transcribe with Whisper</p>
         </header>
 
         <div id="ble-warning" class="warning-box hidden">
-            <span class="icon">⚠️</span>
-            <span>
-                <strong>Web Bluetooth not supported.</strong><br>
-                <strong>Desktop:</strong> Use Chrome or Edge.<br>
-                <strong>iOS:</strong> Use <a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055" target="_blank">Bluefy Browser</a>.
-            </span>
+            <strong>Web Bluetooth not supported.</strong><br>
+            Use Chrome/Edge on desktop or <a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055">Bluefy</a> on iOS.
         </div>
 
         <div id="app">
@@ -44,18 +39,22 @@
                 <h2>Current Track</h2>
                 <div class="track-header">
                     <div class="track-info">
-                        <span class="filename" id="filename">-</span>
-                        <span class="track-duration" id="tp7-duration">--:--</span>
+                        <div class="filename" id="filename">-</div>
+                        <div class="track-duration" id="tp7-duration">--:--</div>
                     </div>
                     <button id="refresh-btn" class="small-btn">Refresh</button>
                 </div>
+
+                <!-- TP-7 Playback -->
                 <div class="tp7-player">
                     <div class="tp7-controls">
+                        <button id="tp7-prev-btn" class="transport-btn">⏮</button>
                         <button id="tp7-play-btn" class="transport-btn">▶</button>
                         <button id="tp7-stop-btn" class="transport-btn">⏹</button>
+                        <button id="tp7-next-btn" class="transport-btn">⏭</button>
                     </div>
                     <div class="tp7-timeline">
-                        <input type="range" id="tp7-seek" min="0" max="100" value="0">
+                        <input type="range" id="tp7-seek" min="0" max="100" value="0" step="1">
                         <div class="tp7-time">
                             <span id="tp7-current">0:00</span>
                         </div>
@@ -66,9 +65,9 @@
             <!-- Transfer & Transcribe -->
             <div class="section">
                 <h2>Transfer & Transcribe</h2>
-                <div class="button-group" style="margin-bottom: 12px;">
-                    <button id="transfer-btn" class="primary" disabled style="flex:1;">Transfer</button>
-                    <button id="transcribe-btn" class="primary" disabled style="flex:1;">Transcribe</button>
+                <div class="transfer-buttons">
+                    <button id="transfer-btn" class="primary" disabled>Transfer</button>
+                    <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
                 </div>
                 <div class="progress-bar" id="progress">
                     <div class="fill" id="progress-fill"></div>
@@ -80,12 +79,12 @@
                 <div class="result-header">
                     <h2>Transcription</h2>
                     <div class="result-actions">
-                        <button id="download-btn" class="small-btn" title="Download WAV">WAV</button>
-                        <button id="copy-btn" class="small-btn" title="Copy text">Copy</button>
+                        <button id="download-btn" class="small-btn">WAV</button>
+                        <button id="copy-btn" class="small-btn">Copy</button>
                     </div>
                 </div>
                 <div class="transcription" id="transcription"></div>
-                <div class="player" id="player">
+                <div class="player">
                     <div class="player-controls">
                         <button class="play-btn" id="play-btn">▶</button>
                         <button class="stop-btn" id="stop-btn">⏹</button>
@@ -119,10 +118,6 @@
                 <div id="log"></div>
             </details>
         </div>
-
-        <footer>
-            <p>TP-7 Transcriber | BLE Audio Transfer + OpenAI Whisper</p>
-        </footer>
     </div>
 
     <script src="app.js"></script>
