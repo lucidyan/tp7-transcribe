@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TP-7 Transcriber</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1><span>TP-7</span> Transcriber</h1>
+            <p class="subtitle">Transfer audio from TP-7 via Bluetooth and transcribe with OpenAI Whisper</p>
+        </header>
+
+        <div id="ble-warning" class="warning-box hidden">
+            <strong>Web Bluetooth not supported.</strong><br>
+            <strong>Desktop:</strong> Use Chrome or Edge.<br>
+            <strong>iOS:</strong> Use <a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055" target="_blank">Bluefy Browser</a>.
+        </div>
+
+        <div class="section">
+            <h2>OpenAI API Key</h2>
+            <div class="api-key-row">
+                <input type="password" id="api-key" placeholder="sk-..." autocomplete="off">
+                <button id="save-key">Save</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Connection</h2>
+            <div class="status-row">
+                <div class="status" id="status">
+                    <span class="status-dot"></span>
+                    <span id="status-text">Disconnected</span>
+                </div>
+                <button id="connect-btn" class="primary">Connect to TP-7</button>
+                <button id="disconnect-btn" class="hidden">Disconnect</button>
+            </div>
+            <div id="file-info" class="file-info hidden">
+                <div class="filename" id="filename">-</div>
+                <div class="meta" id="file-meta">-</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Transfer & Transcribe</h2>
+            <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
+            <div class="progress-bar" id="progress">
+                <div class="fill" id="progress-fill"></div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Log</h2>
+            <div id="log"></div>
+        </div>
+
+        <div id="result-section" class="section hidden">
+            <h2>Transcription</h2>
+            <div class="transcription" id="transcription"></div>
+            <div class="player" id="player">
+                <div class="player-controls">
+                    <button class="play-btn" id="play-btn">▶</button>
+                    <span class="time-display">
+                        <span id="current-time">0:00</span> / <span id="total-time">0:00</span>
+                    </span>
+                </div>
+                <div class="timeline" id="timeline">
+                    <div class="timeline-progress" id="timeline-progress"></div>
+                    <div class="timeline-words" id="timeline-words"></div>
+                    <div class="timeline-cursor" id="timeline-cursor"></div>
+                </div>
+            </div>
+        </div>
+
+        <footer>
+            <p>TP-7 Transcriber | BLE Audio Transfer + OpenAI Whisper</p>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
