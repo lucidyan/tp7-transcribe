@@ -85,18 +85,21 @@ function formatTime(seconds) {
     return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-// BLE MIDI framing
+// BLE MIDI framing (matches Python exactly)
 function frame(sysex) {
     const ts = Date.now() & 0x1FFF;
-    const packet = new Uint8Array(sysex.length + 3);
-    packet[0] = 0x01; // Packet type
-    packet[1] = ((ts >> 7) & 0x3F) | 0x80;
-    packet[2] = (ts & 0x7F) | 0x80;
+    // Build packet: [0x01][ts_high][ts_low][sysex_without_F7][ts_mid][0xF7]
+    const packet = new Uint8Array(1 + 2 + (sysex.length - 1) + 1 + 1);
+    let idx = 0;
+    packet[idx++] = 0x01; // Packet type
+    packet[idx++] = ((ts >> 7) & 0x3F) | 0x80; // Timestamp high
+    packet[idx++] = (ts & 0x7F) | 0x80; // Timestamp low
+    // Copy sysex without last byte (0xF7)
     for (let i = 0; i < sysex.length - 1; i++) {
-        packet[3 + i] = sysex[i];
+        packet[idx++] = sysex[i];
     }
-    packet[packet.length - 2] = (ts & 0x7E) | 0x80;
-    packet[packet.length - 1] = sysex[sysex.length - 1];
+    packet[idx++] = (ts & 0x7E) | 0x80; // Timestamp mid
+    packet[idx++] = sysex[sysex.length - 1]; // 0xF7
     return packet;
 }
 
@@ -125,6 +128,13 @@ function handleNotification(event) {
     const data = new Uint8Array(event.target.value.buffer);
     const pktType = data[0];
     const payload = data.slice(1);
+
+    // Log all received packets for debugging
+    if (pktType === 0x01) {
+        // MIDI packet - show hex
+        const hex = Array.from(data.slice(0, 50)).map(b => b.toString(16).padStart(2, '0')).join('');
+        log(`MIDI: ${hex}...`);
+    }
 
     if (pktType === 0x02) { // DATA_FIRST
         packets.push({ type: 2, payload: payload });
@@ -196,13 +206,16 @@ async function connect() {
         connectBtn.classList.add('hidden');
         disconnectBtn.classList.remove('hidden');
 
-        // Start session
+        // Start session - send START_SESSION (0x40)
         await sleep(500);
-        log('Starting session...');
-        await characteristic.writeValueWithoutResponse(frame(cmd(0x40, 1)));
+        log('Sending START_SESSION (0x40)...');
+        const startCmd = frame(cmd(0x40, 1));
+        log(`CMD bytes: ${Array.from(startCmd).map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
+        await characteristic.writeValueWithoutResponse(startCmd);
 
-        // Wait for filename
-        await sleep(2000);
+        // Wait for TRACK_EVENT response with filename
+        log('Waiting for TRACK_EVENT...');
+        await sleep(3000);
 
         if (pathBytes) {
             transcribeBtn.disabled = false;
