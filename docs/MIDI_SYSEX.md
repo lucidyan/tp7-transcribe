@@ -158,13 +158,16 @@ Contains file metadata. Requires MIDI 7-bit unpacking.
 
 ## POSITION_EVENT (0x4D)
 
-Playback position update. Uses 7-bit little-endian encoding.
+Playback position update. Requires MIDI 7-bit unpacking.
+
+### Unpacked Structure
 
 | Offset | Size | Type | Field |
 |--------|------|------|-------|
-| 0+ | 4 | 7-bit LE | Position (in 2ms units) |
+| 0 | 1 | uint8 | Command (0x4D) |
+| 1 | 4 | LE32 | Position (milliseconds) |
 
-**Seconds = position / 500**
+**Seconds = position / 1000**
 
 ---
 
