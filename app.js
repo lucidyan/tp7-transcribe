@@ -9,6 +9,33 @@ const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
 const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 const STEP_TABLE = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
 
+// MIDI 7-bit unpacking (standard SysEx encoding)
+// Every 8 bytes: [MSB indicator] + [7 data bytes]
+// MSB bit N indicates data byte N needs +0x80 to restore bit 7
+function midi7bitUnpack(packed) {
+    const unpacked = [];
+    let i = 0;
+    while (i < packed.length) {
+        const msb = packed[i++];
+        for (let bitPos = 0; bitPos < 7 && i < packed.length; bitPos++) {
+            let dataByte = packed[i++];
+            if (msb & (1 << bitPos)) {
+                dataByte |= 0x80;
+            }
+            unpacked.push(dataByte);
+        }
+    }
+    return unpacked;
+}
+
+// Read little-endian uint32 from byte array
+function readUint32LE(bytes, offset) {
+    return (bytes[offset] |
+            (bytes[offset + 1] << 8) |
+            (bytes[offset + 2] << 16) |
+            (bytes[offset + 3] << 24)) >>> 0;
+}
+
 // State
 let bleDevice = null;
 let characteristic = null;
@@ -408,16 +435,9 @@ function handleNotification(event) {
         if (packets.length % 50 === 0) {
             const totalBytes = packets.reduce((sum, p) => sum + p.payload.length, 0);
             const kb = Math.round(totalBytes / 1024);
-            // Calculate progress if we have duration
-            if (tp7FileDuration > 0) {
-                // ADPCM = 0.5 bytes/sample at 48kHz = 24000 bytes/sec
-                const expectedBytes = tp7FileDuration * 24000;
-                const pct = Math.min(99, Math.round(totalBytes / expectedBytes * 100));
-                statusText.textContent = `Transferring... ${pct}% (${kb}KB)`;
-                setProgress(pct);
-            } else {
-                statusText.textContent = `Transferring... ${kb}KB`;
-            }
+            // NOTE: Duration from TRACK_EVENT is unreliable (works for ~4% of files)
+            // Just show KB transferred - actual duration calculated after decode
+            statusText.textContent = `Transferring... ${kb}KB`;
         }
     } else if (pktType === 0x01) { // MIDI event
         // Debug: log raw hex for analysis
@@ -434,95 +454,84 @@ function handleNotification(event) {
             // TRACK_EVENT (0x4B) - Contains file metadata including duration
             // ═══════════════════════════════════════════════════════════════════
             //
-            // PROTOCOL DISCOVERY (from Bluetooth capture analysis, Jan 2026):
+            // PROTOCOL: Standard MIDI 7-bit SysEx encoding
             //
-            // The TP-7 sends track metadata via BLE MIDI SysEx with command 0x4B.
-            // After extracting data bytes (filtering out MIDI status bytes ≥0x80),
-            // the payload structure is:
+            // Raw BLE data uses MIDI 7-bit encoding where every 8 bytes:
+            //   Byte 0: MSB indicator - each bit indicates if data byte N needs +0x80
+            //   Bytes 1-7: Data bytes with bit 7 cleared
             //
-            // RAW PAYLOAD STRUCTURE (after filtering):
-            // ----------------------------------------
-            //   Offset 0-1:  Sample rate INDEX (LE16)
-            //                0x003B (59) = 48000 Hz
-            //                0x0077 (119) = 96000 Hz
-            //                Formula: actual_rate = index * (48000 / 59)
+            // UNPACKED PAYLOAD STRUCTURE (after MIDI 7-bit unpacking):
+            // ---------------------------------------------------------
+            //   Offset 0:    Command byte (0x4B)
+            //   Offset 1-4:  sampleRate (LE32) - actual Hz (48000 or 96000)
+            //   Offset 5-8:  numFrames (LE32) - actual PCM frame count
+            //   Offset 9:    numTracks (1-6)
+            //   Offset 10+:  Date/time fields, folder, filename
             //
-            //   Offset 2-3:  Reserved (usually 0x0000)
+            // Duration = numFrames / sampleRate
             //
-            //   Offset 4:    Flags byte (0x00, 0x03, 0x40, 0x45, etc.)
-            //
-            //   Offset 5-7:  Frame count (LE24) - THIS IS THE KEY!
-            //                Duration = frames / sample_rate
-            //
-            //   Offset 8+:   Date/time, folder, filename
-            //
-            // ACCURACY: 76% of files decode within 10% accuracy
-            // Known issues: Very long files (>200s) and some merged files
-            //
-            // Example: "2026-01-25_185635_000_merged.wav"
-            //   Raw: [00 3b 00 00 45 18 00 17 ...]
-            //   srIndex = 0x003B = 59 → 48000 Hz
-            //   frames (LE24@5) = 0x170018 = 1507352
-            //   duration = 1507352 / 48000 = 31.4s (actual: 32.21s, 2.5% error)
+            // Example: File 222118 (323 seconds)
+            //   Packed:   66 4B 00 3B 00 00 40 3C | 01 6C 00 01 ...
+            //   MSB=0x66: bits 1,2,5,6 set → add 0x80 to bytes 2,3,6,7
+            //   Unpacked: 4B 80 BB 00 00 C0 BC | EC 00 01 ...
+            //   sampleRate = 0x0000BB80 = 48000 Hz
+            //   numFrames  = 0x00ECBCC0 = 15,514,816
+            //   duration   = 15514816 / 48000 = 323.23s ✓
             //
             // ═══════════════════════════════════════════════════════════════════
             if (evt === 0x4b) {
-                // Step 1: Extract data bytes after 0x4B command
-                const cleaned = [];
-                for (let j = i + 1; j < data.length; j++) {
-                    if (data[j] === 0xF7) break;  // End of SysEx
-                    if (data[j] < 0x80) cleaned.push(data[j]);  // Only data bytes
+                // Find MSB indicator byte (immediately before 0x4B in raw data)
+                // and extract packed payload until F7
+                const msbPos = i - 1;
+                if (msbPos < 0 || data[msbPos] >= 0x80) {
+                    // No valid MSB byte, try legacy fallback
+                    log(`TRACK: No MSB byte found at pos ${msbPos}`, 'error');
+                    break;
                 }
 
-                // Debug: log raw MIDI bytes
-                log(`TRACK raw (${cleaned.length}b): [${cleaned.slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
-                log(`TRACK bytes 4-8: [${cleaned.slice(4, 9).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
-
-                if (cleaned.length >= 8) {
-                    // Step 2: Read sample rate INDEX (BE16 at offset 0-1!)
-                    // CRITICAL: This field is BIG ENDIAN, not little endian!
-                    const srIndex = (cleaned[0] << 8) | cleaned[1];
-                    const is96kHz = (srIndex === 119 || srIndex === 0x77);
-                    const SR_FACTOR = 48000 / 59;
-                    const sampleRate = Math.round(srIndex * SR_FACTOR);
-                    log(`SR: idx=${srIndex} → ${sampleRate}Hz`);
-
-                    // HYPOTHESIS TEST: Try both LE24 and 7-bit encoding
-                    const b5 = cleaned[5], b6 = cleaned[6], b7 = cleaned[7];
-                    const framesLE24 = b5 | (b6 << 8) | (b7 << 16);
-                    const frames7bit = b5 | (b6 << 7) | (b7 << 14);
-
-                    const durLE24 = framesLE24 / sampleRate;
-                    const dur7bit = frames7bit / sampleRate;
-
-                    log(`FRAMES: b5=${b5.toString(16)} b6=${b6.toString(16)} b7=${b7.toString(16)}`);
-                    log(`  LE24: ${framesLE24} → ${durLE24.toFixed(2)}s (${formatTime(durLE24)})`);
-                    log(`  7bit: ${frames7bit} → ${dur7bit.toFixed(2)}s (${formatTime(dur7bit)})`);
-
-                    // Use LE24 for now (works for most files)
-                    const frames = framesLE24;
-                    const duration = durLE24;
-
-                    // Sanity check: duration should be reasonable (1s - 10 hours)
-                    if (duration > 1 && duration < 36000 && sampleRate >= 8000) {
-                        tp7FileDuration = duration;
-                        tp7NumFrames = frames;
-                        tp7Duration.textContent = formatTime(duration);
-                    } else {
-                        log(`Duration ${duration.toFixed(2)}s failed sanity check, trying 7bit...`);
-                        if (dur7bit > 1 && dur7bit < 36000) {
-                            tp7FileDuration = dur7bit;
-                            tp7NumFrames = frames7bit;
-                            tp7Duration.textContent = formatTime(dur7bit);
-                        }
-                    }
+                // Extract packed bytes: MSB + data bytes until F7
+                const packed = [];
+                for (let j = msbPos; j < data.length; j++) {
+                    if (data[j] === 0xF7) break;
+                    if (data[j] < 0x80) packed.push(data[j]);
                 }
 
-                // Extract filename
-                const str = new TextDecoder().decode(new Uint8Array(cleaned));
+                // Debug: log packed data
+                log(`TRACK packed (${packed.length}b): [${packed.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
+
+                // Apply MIDI 7-bit unpacking
+                const unpacked = midi7bitUnpack(packed);
+                log(`TRACK unpacked (${unpacked.length}b): [${unpacked.slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
+
+                // First unpacked byte should be command 0x4B
+                if (unpacked.length < 10 || unpacked[0] !== 0x4B) {
+                    log(`TRACK: Bad unpacked data, cmd=0x${(unpacked[0] || 0).toString(16)}`, 'error');
+                    break;
+                }
+
+                // Parse payload (after command byte)
+                const sampleRate = readUint32LE(unpacked, 1);
+                const numFrames = readUint32LE(unpacked, 5);
+                const numTracks = unpacked[9] || 1;
+                const duration = sampleRate > 0 ? numFrames / sampleRate : 0;
+
+                log(`TRACK: SR=${sampleRate}Hz, frames=${numFrames.toLocaleString()}, tracks=${numTracks}`);
+                log(`Duration: ${duration.toFixed(2)}s (${numFrames} / ${sampleRate})`);
+
+                // Sanity check: duration should be reasonable (1s - 10 hours)
+                if (duration > 1 && duration < 36000 && sampleRate >= 8000) {
+                    tp7FileDuration = duration;
+                    tp7NumFrames = numFrames;
+                    tp7Duration.textContent = formatTime(duration);
+                } else {
+                    log(`Duration ${duration.toFixed(2)}s failed sanity check`, 'error');
+                }
+
+                // Extract filename from unpacked data
+                const str = new TextDecoder().decode(new Uint8Array(unpacked));
                 const idx = str.indexOf('recor');
                 if (idx >= 0) {
-                    pathBytes = cleaned.slice(idx);
+                    pathBytes = Array.from(unpacked.slice(idx));
                     const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
 
                     if (currentFilename !== cleanName) {

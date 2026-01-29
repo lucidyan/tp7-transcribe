@@ -23,7 +23,7 @@
 
 ## Fixed in Latest
 
-- **Duration from TRACK_EVENT** - Now parses num_frames (7-bit encoded) from metadata bytes 5-8
+- **Duration from TRACK_EVENT** - Uses proper MIDI 7-bit unpacking to decode sampleRate and numFrames as LE32
 - **iOS audio playback** - Uses HTMLAudioElement for better iOS/Bluefy compatibility
 - **iOS timeline touch** - Added touchstart/touchmove handlers
 - **Word highlighting** - Words now highlight during playback and are clickable
@@ -32,6 +32,7 @@
 
 ## Notes
 
-- Duration comes from: a) TRACK_EVENT metadata (num_frames at bytes 5-8), b) decoded audio sample count
+- Duration calculation: `duration = numFrames / sampleRate` after MIDI 7-bit unpacking
+- MIDI 7-bit encoding: every 8 bytes has MSB indicator byte + 7 data bytes
 - Audio resampled to native sample rate (44.1kHz/48kHz) for iOS AudioContext
 - Slider requires tp7FileDuration > 0 to work
