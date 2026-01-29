@@ -48,6 +48,14 @@ header {
     border-bottom: 1px solid var(--border);
 }
 
+.build-info {
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    margin-top: 6px;
+    opacity: 0.6;
+}
+
 h1 {
     font-size: 1.5rem;
     font-weight: 300;

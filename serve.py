@@ -2,11 +2,52 @@
 """HTTPS server for TP-7 Transcriber (required for Web Bluetooth)."""
 import http.server
 import ssl
+import os
+from datetime import datetime
 
 PORT = 8443
 
+class DevHandler(http.server.SimpleHTTPRequestHandler):
+    """Injects build timestamp into app.js for local dev."""
+
+    def do_GET(self):
+        if self.path == '/app.js':
+            # Inject build time
+            try:
+                with open('app.js', 'r') as f:
+                    content = f.read()
+
+                now = datetime.now()
+                build_js = f'''const BUILD_TIME = new Date('{now.isoformat()}');
+(function showBuildInfo() {{
+    const el = document.getElementById('build-info');
+    if (!el) return;
+    const now = new Date();
+    const delta = Math.floor((now - BUILD_TIME) / 1000);
+    let ago;
+    if (delta < 60) ago = delta + 's ago';
+    else if (delta < 3600) ago = Math.floor(delta/60) + 'm ago';
+    else if (delta < 86400) ago = Math.floor(delta/3600) + 'h ago';
+    else ago = Math.floor(delta/86400) + 'd ago';
+    el.textContent = 'Build: ' + BUILD_TIME.toLocaleString() + ' (' + ago + ')';
+}})();'''
+
+                content = content.replace('// __BUILD_TIME_INJECT__', build_js)
+
+                self.send_response(200)
+                self.send_header('Content-type', 'application/javascript')
+                self.send_header('Content-Length', len(content.encode()))
+                self.send_header('Cache-Control', 'no-cache')
+                self.end_headers()
+                self.wfile.write(content.encode())
+                return
+            except Exception as e:
+                print(f"Error injecting build time: {e}")
+
+        return super().do_GET()
+
 server_address = ('0.0.0.0', PORT)
-httpd = http.server.HTTPServer(server_address, http.server.SimpleHTTPRequestHandler)
+httpd = http.server.HTTPServer(server_address, DevHandler)
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain('cert.pem', 'key.pem')

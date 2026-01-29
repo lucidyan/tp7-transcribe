@@ -1,6 +1,9 @@
 // TP-7 Transcriber - BLE Audio Transfer + OpenAI Whisper
 // =====================================================
 
+// Build timestamp for debug (injected by serve.py for local dev)
+// __BUILD_TIME_INJECT__
+
 // TP-7 BLE UUIDs (from protocol documentation)
 const TE_CUSTOM_SERVICE = 'cc12911c-ce96-4100-9db2-35b1b534d5cf';
 const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
@@ -34,6 +37,41 @@ function readUint32LE(bytes, offset) {
             (bytes[offset + 1] << 8) |
             (bytes[offset + 2] << 16) |
             (bytes[offset + 3] << 24)) >>> 0;
+}
+
+// Pack bytes using MIDI 7-bit encoding (for sending)
+// Every 7 bytes of input becomes 8 bytes: [MSB] + [7 data bytes with bit 7 stripped]
+function midi7bitPack(bytes) {
+    const result = [];
+    for (let i = 0; i < bytes.length; i += 7) {
+        let msb = 0;
+        const chunk = [];
+        for (let j = 0; j < 7 && (i + j) < bytes.length; j++) {
+            const b = bytes[i + j];
+            if (b & 0x80) {
+                msb |= (1 << j);
+            }
+            chunk.push(b & 0x7F);
+        }
+        result.push(msb, ...chunk);
+    }
+    return result;
+}
+
+// Convert uint32 to LE bytes
+function uint32ToLE(val) {
+    return [val & 0xFF, (val >> 8) & 0xFF, (val >> 16) & 0xFF, (val >> 24) & 0xFF];
+}
+
+// Encode value as 7-bit LE (each byte uses only 7 bits, no MSB indicator byte)
+// Used for SET_POSITION where position is in ticks (500 ticks = 1 second)
+function encode7bitLE(val) {
+    return [
+        val & 0x7F,
+        (val >> 7) & 0x7F,
+        (val >> 14) & 0x7F,
+        (val >> 21) & 0x7F
+    ];
 }
 
 // State
@@ -432,102 +470,48 @@ function handleNotification(event) {
         }
     } else if (pktType === 0x03) { // DATA_CONT
         packets.push({ type: 3, payload: payload });
-        if (packets.length % 50 === 0) {
+        if (packets.length % 200 === 0) {
             const totalBytes = packets.reduce((sum, p) => sum + p.payload.length, 0);
-            const kb = Math.round(totalBytes / 1024);
-            // NOTE: Duration from TRACK_EVENT is unreliable (works for ~4% of files)
-            // Just show KB transferred - actual duration calculated after decode
-            statusText.textContent = `Transferring... ${kb}KB`;
+            const pct = Math.min(95, Math.round(packets.length / 100));
+            log(`Transfer: ${pct}% (${Math.round(totalBytes/1024)}KB)`);
+            setProgress(pct);
         }
     } else if (pktType === 0x01) { // MIDI event
-        // Debug: log raw hex for analysis
-        const hex = Array.from(data).map(b => b.toString(16).padStart(2, '0')).join(' ');
-        if (data.length < 30) {
-            log(`MIDI: ${hex}`);
-        }
-
         // Look for event markers in packet
         for (let i = 0; i < data.length - 2; i++) {
             const evt = data[i];
 
-            // ═══════════════════════════════════════════════════════════════════
             // TRACK_EVENT (0x4B) - Contains file metadata including duration
-            // ═══════════════════════════════════════════════════════════════════
-            //
-            // PROTOCOL: Standard MIDI 7-bit SysEx encoding
-            //
-            // Raw BLE data uses MIDI 7-bit encoding where every 8 bytes:
-            //   Byte 0: MSB indicator - each bit indicates if data byte N needs +0x80
-            //   Bytes 1-7: Data bytes with bit 7 cleared
-            //
-            // UNPACKED PAYLOAD STRUCTURE (after MIDI 7-bit unpacking):
-            // ---------------------------------------------------------
-            //   Offset 0:    Command byte (0x4B)
-            //   Offset 1-4:  sampleRate (LE32) - actual Hz (48000 or 96000)
-            //   Offset 5-8:  numFrames (LE32) - actual PCM frame count
-            //   Offset 9:    numTracks (1-6)
-            //   Offset 10+:  Date/time fields, folder, filename
-            //
-            // Duration = numFrames / sampleRate
-            //
-            // Example: File 222118 (323 seconds)
-            //   Packed:   66 4B 00 3B 00 00 40 3C | 01 6C 00 01 ...
-            //   MSB=0x66: bits 1,2,5,6 set → add 0x80 to bytes 2,3,6,7
-            //   Unpacked: 4B 80 BB 00 00 C0 BC | EC 00 01 ...
-            //   sampleRate = 0x0000BB80 = 48000 Hz
-            //   numFrames  = 0x00ECBCC0 = 15,514,816
-            //   duration   = 15514816 / 48000 = 323.23s ✓
-            //
-            // ═══════════════════════════════════════════════════════════════════
             if (evt === 0x4b) {
-                // Find MSB indicator byte (immediately before 0x4B in raw data)
-                // and extract packed payload until F7
                 const msbPos = i - 1;
                 if (msbPos < 0 || data[msbPos] >= 0x80) {
-                    // No valid MSB byte, try legacy fallback
                     log(`TRACK: No MSB byte found at pos ${msbPos}`, 'error');
                     break;
                 }
 
-                // Extract packed bytes: MSB + data bytes until F7
                 const packed = [];
                 for (let j = msbPos; j < data.length; j++) {
                     if (data[j] === 0xF7) break;
                     if (data[j] < 0x80) packed.push(data[j]);
                 }
 
-                // Debug: log packed data
-                log(`TRACK packed (${packed.length}b): [${packed.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
-
-                // Apply MIDI 7-bit unpacking
                 const unpacked = midi7bitUnpack(packed);
-                log(`TRACK unpacked (${unpacked.length}b): [${unpacked.slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join(' ')}]`);
 
-                // First unpacked byte should be command 0x4B
                 if (unpacked.length < 10 || unpacked[0] !== 0x4B) {
-                    log(`TRACK: Bad unpacked data, cmd=0x${(unpacked[0] || 0).toString(16)}`, 'error');
+                    log(`TRACK: Bad unpacked data`, 'error');
                     break;
                 }
 
-                // Parse payload (after command byte)
                 const sampleRate = readUint32LE(unpacked, 1);
                 const numFrames = readUint32LE(unpacked, 5);
-                const numTracks = unpacked[9] || 1;
                 const duration = sampleRate > 0 ? numFrames / sampleRate : 0;
 
-                log(`TRACK: SR=${sampleRate}Hz, frames=${numFrames.toLocaleString()}, tracks=${numTracks}`);
-                log(`Duration: ${duration.toFixed(2)}s (${numFrames} / ${sampleRate})`);
-
-                // Sanity check: duration should be reasonable (1s - 10 hours)
                 if (duration > 1 && duration < 36000 && sampleRate >= 8000) {
                     tp7FileDuration = duration;
                     tp7NumFrames = numFrames;
                     tp7Duration.textContent = formatTime(duration);
-                } else {
-                    log(`Duration ${duration.toFixed(2)}s failed sanity check`, 'error');
                 }
 
-                // Extract filename from unpacked data
                 const str = new TextDecoder().decode(new Uint8Array(unpacked));
                 const idx = str.indexOf('recor');
                 if (idx >= 0) {
@@ -548,37 +532,27 @@ function handleNotification(event) {
 
             // POSITION_EVENT (0x4D) - playback position (7-bit encoded)
             if (evt === 0x4d) {
-                // Collect 4 data bytes (< 0x80)
                 const posBytes = [];
                 for (let j = i + 1; j < data.length && posBytes.length < 4; j++) {
                     if (data[j] < 0x80) posBytes.push(data[j]);
                 }
 
                 if (posBytes.length >= 4) {
-                    // 7-bit little-endian decode
                     const raw = posBytes[0] | (posBytes[1] << 7) | (posBytes[2] << 14) | (posBytes[3] << 21);
-                    // Convert to seconds (divide by 500 - position appears to be in 2ms units)
                     const seconds = raw / 500;
-                    log(`POS: raw=${raw} => ${seconds.toFixed(2)}s [${posBytes.map(x=>x.toString(16)).join(' ')}]`);
 
-                    // Only update if changed significantly
                     if (Math.abs(seconds - tp7CurrentPosition) > 0.2) {
                         tp7CurrentPosition = seconds;
 
-                        // Estimate duration if unknown (BEFORE slider update)
                         if (tp7FileDuration <= 0 && seconds > 1) {
-                            // Rough estimate: current position + 60 seconds
                             tp7FileDuration = seconds + 60;
                             tp7Duration.textContent = '~' + formatTime(tp7FileDuration);
-                            log(`Estimated duration: ${formatTime(tp7FileDuration)}`);
                         }
 
                         if (!sliderDragging) {
                             tp7Current.textContent = formatTime(seconds);
                             if (tp7FileDuration > 0) {
-                                const pct = Math.min(100, (seconds / tp7FileDuration) * 100);
-                                tp7Seek.value = pct;
-                                log(`Slider updated: ${pct.toFixed(1)}%`);
+                                tp7Seek.value = Math.min(100, (seconds / tp7FileDuration) * 100);
                             }
                         }
                     }
@@ -723,7 +697,6 @@ async function tp7SeekTo(seconds) {
     log(`Seek: ${formatTime(seconds)} pos=${pos} [${args.map(x=>x.toString(16)).join(' ')}]`);
     await characteristic.writeValueWithoutResponse(frame(cmd(0x4C, Date.now() & 0x7F, args)));
 
-    // Update UI immediately
     tp7CurrentPosition = seconds;
     tp7Current.textContent = formatTime(seconds);
     if (tp7FileDuration > 0) {
@@ -1310,7 +1283,6 @@ tp7NextBtn.addEventListener('click', tp7NextTrack);
 function handleTp7SeekDrag(e) {
     sliderDragging = true;
     const val = parseFloat(tp7Seek.value);
-    log(`Slider: ${val}%`);
     if (tp7FileDuration > 0) {
         const seconds = (val / 100) * tp7FileDuration;
         tp7Current.textContent = formatTime(seconds);
@@ -1325,7 +1297,7 @@ function handleTp7SeekRelease() {
         return;
     }
     if (tp7FileDuration <= 0) {
-        log(`Duration: ${tp7FileDuration} - need to get track info first`, 'error');
+        log(`Duration unknown`, 'error');
         return;
     }
     const seconds = (val / 100) * tp7FileDuration;
@@ -1337,7 +1309,7 @@ tp7Seek.addEventListener('change', handleTp7SeekRelease);
 tp7Seek.addEventListener('mouseup', handleTp7SeekRelease);
 tp7Seek.addEventListener('touchend', handleTp7SeekRelease, { passive: true });
 
-// Manual touch handling for iOS if native slider doesn't work
+// Manual touch handling for iOS
 tp7Seek.addEventListener('touchstart', (e) => {
     e.preventDefault();
     sliderDragging = true;
