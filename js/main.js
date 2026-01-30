@@ -6,7 +6,7 @@
 
 import { elements, initElements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, refreshTrack, tp7Play, tp7Pause, tp7Stop, tp7SeekTo } from './ble.js';
+import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo } from './ble.js';
 import { play, stop, handleTimelineSeek } from './audio.js';
 import { transcribe, displayTranscription, copyTranscription, downloadWav } from './transcribe.js';
 import { runTransfer } from './transfer.js';
@@ -183,7 +183,6 @@ async function runTranscribe() {
 
 // Event listeners
 elements.connectBtn.addEventListener('click', connect);
-elements.refreshBtn.addEventListener('click', refreshTrack);
 elements.disconnectBtn.addEventListener('click', disconnect);
 elements.transferBtn.addEventListener('click', runTransfer);
 elements.transcribeBtn.addEventListener('click', runTranscribe);
@@ -201,8 +200,8 @@ elements.tp7PlayBtn.addEventListener('click', () => {
 });
 
 elements.tp7StopBtn.addEventListener('click', tp7Stop);
-elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly', 'error'));
-elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly', 'error'));
+elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly'));
+elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly'));
 
 // TP-7 Seek slider handlers
 function handleTp7SeekDrag() {
@@ -262,3 +261,4 @@ elements.timeline.addEventListener('touchstart', handleTimelineSeek, { passive: 
 elements.timeline.addEventListener('touchmove', handleTimelineSeek, { passive: false });
 
 log('Ready. Connect to TP-7 to begin.');
+

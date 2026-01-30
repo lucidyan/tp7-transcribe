@@ -41,8 +41,8 @@
                 <div class="track-header">
                     <div class="track-info">
                         <div class="filename" id="filename">-</div>
+                        <div class="track-meta" id="track-meta"></div>
                     </div>
-                    <button id="refresh-btn" class="small-btn">Refresh</button>
                 </div>
 
                 <!-- TP-7 Playback -->
@@ -69,9 +69,6 @@
                 <div class="transfer-buttons">
                     <button id="transfer-btn" class="primary" disabled>Transfer</button>
                     <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
-                </div>
-                <div class="progress-bar" id="progress">
-                    <div class="fill" id="progress-fill"></div>
                 </div>
             </div>
 
@@ -182,6 +179,11 @@
                 <summary>Log</summary>
                 <div id="log"></div>
             </details>
+
+            <!-- Device Info Footer -->
+            <footer id="device-info-section" class="footer hidden">
+                <div class="device-info" id="device-info"></div>
+            </footer>
         </div>
     </div>
 

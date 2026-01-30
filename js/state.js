@@ -73,6 +73,8 @@ export const state = {
     tp7FileDuration: 0,
     tp7NumFrames: 0,
     tp7SampleRate: 0,
+    tp7NumTracks: 0,  // Number of tracks in file (1-6)
+    tp7RecordDate: null,  // Date object
     tp7CurrentPosition: 0,
     sliderDragging: false,
 

@@ -4,7 +4,6 @@
 /**
  * @typedef {Object} Elements
  * @property {HTMLButtonElement} connectBtn
- * @property {HTMLButtonElement} refreshBtn
  * @property {HTMLButtonElement} disconnectBtn
  * @property {HTMLButtonElement} transferBtn
  * @property {HTMLButtonElement} transcribeBtn
@@ -12,8 +11,10 @@
  * @property {HTMLElement} statusText
  * @property {HTMLElement} trackSection
  * @property {HTMLElement} filenameEl
+ * @property {HTMLElement} trackMetaEl
+ * @property {HTMLElement} deviceInfoSection
+ * @property {HTMLElement} deviceInfoEl
  * @property {HTMLElement} logEl
- * @property {HTMLElement} progressFill
  * @property {HTMLElement} resultSection
  * @property {HTMLElement} transcriptionEl
  * @property {HTMLButtonElement} copyBtn
@@ -51,7 +52,6 @@
 /** @type {Elements} */
 export const elements = {
     connectBtn: null,
-    refreshBtn: null,
     disconnectBtn: null,
     transferBtn: null,
     transcribeBtn: null,
@@ -59,8 +59,10 @@ export const elements = {
     statusText: null,
     trackSection: null,
     filenameEl: null,
+    trackMetaEl: null,
+    deviceInfoSection: null,
+    deviceInfoEl: null,
     logEl: null,
-    progressFill: null,
     resultSection: null,
     transcriptionEl: null,
     copyBtn: null,
@@ -100,7 +102,6 @@ export const elements = {
  */
 export function initElements() {
     elements.connectBtn = document.getElementById('connect-btn');
-    elements.refreshBtn = document.getElementById('refresh-btn');
     elements.disconnectBtn = document.getElementById('disconnect-btn');
     elements.transferBtn = document.getElementById('transfer-btn');
     elements.transcribeBtn = document.getElementById('transcribe-btn');
@@ -108,8 +109,10 @@ export function initElements() {
     elements.statusText = document.getElementById('status-text');
     elements.trackSection = document.getElementById('track-section');
     elements.filenameEl = document.getElementById('filename');
+    elements.trackMetaEl = document.getElementById('track-meta');
+    elements.deviceInfoSection = document.getElementById('device-info-section');
+    elements.deviceInfoEl = document.getElementById('device-info');
     elements.logEl = document.getElementById('log');
-    elements.progressFill = document.getElementById('progress-fill');
     elements.resultSection = document.getElementById('result-section');
     elements.transcriptionEl = document.getElementById('transcription');
     elements.copyBtn = document.getElementById('copy-btn');
@@ -158,14 +161,6 @@ export function log(msg, type = '') {
     while (elements.logEl.children.length > 100) {
         elements.logEl.removeChild(elements.logEl.lastChild);
     }
-}
-
-/**
- * Set progress bar percentage
- * @param {number} pct - Percentage (0-100)
- */
-export function setProgress(pct) {
-    elements.progressFill.style.width = pct + '%';
 }
 
 /**

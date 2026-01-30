@@ -7,6 +7,8 @@ import { elements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
 
 
+
+
 /**
  * Handle incoming BLE notification
  * @param {Event} event - BLE characteristic value changed event
@@ -50,13 +52,24 @@ export function handleNotification(event) {
                         if (data[j] < MIDI.HIGH_BIT) packed.push(data[j]);
                     }
                     const unpacked = midi7bitUnpack(packed);
-                    if (unpacked.length >= 9 && unpacked[0] === CMD.TRACK_EVENT) {
+                    if (unpacked.length >= 16 && unpacked[0] === CMD.TRACK_EVENT) {
                         state.tp7SampleRate = readUint32LE(unpacked, 1);
                         state.tp7NumFrames = readUint32LE(unpacked, 5);
+                        state.tp7NumTracks = unpacked[9];
                         state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
+                        // Parse date/time
+                        const year = 1980 + unpacked[10];
+                        const month = unpacked[11];
+                        const day = unpacked[12];
+                        const hour = unpacked[13];
+                        const minute = unpacked[14];
+                        const second = unpacked[15];
+                        state.tp7RecordDate = new Date(year, month, day, hour, minute, second);
                         if (state.tp7FileDuration > 0) {
                             elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
                         }
+                        // Update metadata display
+                        updateTrackMeta();
                     }
                 }
                 const cleaned = [];
@@ -100,17 +113,17 @@ export function handleNotification(event) {
                     // LE32 decode: little-endian milliseconds
                     const ms = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
                     const seconds = ms / 1000;
-                    if (Math.abs(seconds - state.tp7CurrentPosition) > 0.2) {
-                        state.tp7CurrentPosition = seconds;
-                        if (state.tp7FileDuration <= 0 && seconds > 1) {
-                            state.tp7FileDuration = seconds + 60;
-                            elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
-                        }
-                        if (!state.sliderDragging) {
-                            elements.tp7Current.textContent = formatTime(seconds);
-                            if (state.tp7FileDuration > 0) {
-                                elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
-                            }
+                    state.tp7CurrentPosition = seconds;
+
+                    if (state.tp7FileDuration <= 0 && seconds > 1) {
+                        state.tp7FileDuration = seconds + 60;
+                        elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
+                    }
+
+                    if (!state.sliderDragging) {
+                        elements.tp7Current.textContent = formatTime(seconds);
+                        if (state.tp7FileDuration > 0) {
+                            elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
                         }
                     }
                 }
@@ -118,24 +131,40 @@ export function handleNotification(event) {
             }
 
             // PLAYBACK_STATE
-            if (evt === CMD.PLAYBACK_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC && i + 1 < data.length) {
-                state.tp7Playing = (data[i+1] === 1);
-                elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
-                log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
+            if (evt === CMD.PLAYBACK_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
+                // Find the state value (skip timestamp bytes)
+                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+                    if (data[j] < MIDI.HIGH_BIT) {
+                        state.tp7Playing = (data[j] === 1);
+                        elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
+                        log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
+                        break;
+                    }
+                }
                 break;
             }
 
             // SESSION_ACTIVE - session status response
-            if (evt === CMD.SESSION_ACTIVE && i + 1 < data.length) {
-                const active = (data[i+1] === 1);
-                log(`Session: ${active ? 'active' : 'inactive'}`);
+            if (evt === CMD.SESSION_ACTIVE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
+                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+                    if (data[j] < MIDI.HIGH_BIT) {
+                        const active = (data[j] === 1);
+                        log(`Session: ${active ? 'active' : 'inactive'}`);
+                        break;
+                    }
+                }
                 break;
             }
 
-            // RECORDING_STATE - recording status
-            if (evt === CMD.RECORDING_STATE && i + 1 < data.length) {
-                state.tp7Recording = (data[i+1] === 1);
-                log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
+            // RECORDING_STATE - recording status (log only, no UI control)
+            if (evt === CMD.RECORDING_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
+                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+                    if (data[j] < MIDI.HIGH_BIT) {
+                        state.tp7Recording = (data[j] === 1);
+                        log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
+                        break;
+                    }
+                }
                 break;
             }
 
@@ -163,7 +192,23 @@ export function handleNotification(event) {
                 }
                 if (infoBytes.length > 0) {
                     const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
-                    log(`TP-7: ${infoStr}`);
+                    // Parse key:value pairs
+                    const info = {};
+                    infoStr.split(';').forEach(pair => {
+                        const [key, val] = pair.split(':');
+                        if (key && val) info[key.trim()] = val.trim();
+                    });
+                    // Display device info (all except serial)
+                    const parts = [];
+                    if (info.product) parts.push(`product: ${info.product}`);
+                    if (info.sw_version) parts.push(`fw: ${info.sw_version}`);
+                    if (info.os_version && info.os_version !== info.sw_version) parts.push(`os: ${info.os_version}`);
+                    if (info.mode) parts.push(`mode: ${info.mode}`);
+                    if (info.sku) parts.push(`sku: ${info.sku}`);
+                    if (elements.deviceInfoEl && parts.length > 0) {
+                        elements.deviceInfoEl.textContent = parts.join(' · ');
+                        elements.deviceInfoSection.classList.remove('hidden');
+                    }
                 }
                 break;
             }
@@ -221,7 +266,8 @@ export async function connect() {
         }
 
     } catch (err) {
-        log(`Error: ${err.message}`, 'error');
+        console.error('Connect error:', err);
+        log(`Error: ${err?.message || String(err)}`, 'error');
     }
 }
 
@@ -240,7 +286,34 @@ export function onDisconnected() {
     state.characteristic = null;
     state.tp7Playing = false;
     state.tp7Recording = false;
+    state.tp7SampleRate = 0;
+    state.tp7NumFrames = 0;
+    state.tp7NumTracks = 0;
+    state.tp7RecordDate = null;
     elements.tp7PlayBtn.textContent = '▶';
+    if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
+    if (elements.deviceInfoSection) elements.deviceInfoSection.classList.add('hidden');
+}
+
+/**
+ * Update track metadata display
+ */
+function updateTrackMeta() {
+    if (!elements.trackMetaEl) return;
+    const parts = [];
+    if (state.tp7RecordDate) {
+        const d = state.tp7RecordDate;
+        const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        parts.push(`${dateStr} ${timeStr}`);
+    }
+    if (state.tp7NumTracks > 0) {
+        parts.push(`${state.tp7NumTracks} track${state.tp7NumTracks > 1 ? 's' : ''}`);
+    }
+    if (state.tp7SampleRate > 0) {
+        parts.push(`${state.tp7SampleRate / 1000}kHz`);
+    }
+    elements.trackMetaEl.textContent = parts.join(' · ');
 }
 
 /**
@@ -347,11 +420,15 @@ export async function refreshTrack() {
     elements.filenameEl.textContent = '-';
     state.tp7FileDuration = 0;
     state.tp7NumFrames = 0;
+    state.tp7SampleRate = 0;
+    state.tp7NumTracks = 0;
+    state.tp7RecordDate = null;
     state.tp7CurrentPosition = 0;
     elements.tp7Duration.textContent = '--:--';
     elements.tp7Current.textContent = '0:00';
     elements.tp7Seek.value = 0;
     elements.transferBtn.disabled = true;
+    if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
 
     log('Refreshing...');
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & SYSEX.MAX_7BIT)));
