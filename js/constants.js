@@ -8,22 +8,68 @@ export const TE_CUSTOM_SERVICE = 'cc12911c-ce96-4100-9db2-35b1b534d5cf';
 export const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
 
 /**
- * TP-7 Protocol Commands
+ * Teenage Engineering Protocol Commands (top-level)
+ * These are NOT wrapped in product-specific (0x7F)
+ * @readonly
+ * @enum {number}
+ */
+export const TE_CMD = {
+    /** Device greeting/ping - used as keepalive */
+    GREETING: 0x01,
+    /** Product-specific command wrapper */
+    PRODUCT_SPECIFIC: 0x7F
+};
+
+/**
+ * TP-7 Product-Specific Commands (wrapped in 0x7F)
  * @readonly
  * @enum {number}
  */
 export const CMD = {
+    // Session management
     START_SESSION: 0x40,
     STOP_SESSION: 0x41,
+    /** Incoming: session active status */
+    SESSION_ACTIVE: 0x42,
+
+    // File transfer
     ENTER_FILE_TRANSFER: 0x43,
     QUIT_FILE_TRANSFER: 0x44,
+    /** Incoming: file transfer active status */
+    FILE_TRANSFER_ACTIVE: 0x45,
+
+    // Audio transfer
     REQUEST_AUDIO: 0x46,
+    /** Incoming: audio data packet */
+    AUDIO_DATA: 0x47,
+    /** Abort current audio transfer */
+    ABORT_AUDIO: 0x48,
+    /** Incoming: audio transfer complete */
+    AUDIO_COMPLETE: 0x49,
+
+    // File/track operations
+    /** Load file into player */
+    LOAD_FILE: 0x4A,
+    /** Incoming: track info event */
     TRACK_EVENT: 0x4B,
     SET_POSITION: 0x4C,
+    /** Incoming: position update */
     POSITION_EVENT: 0x4D,
+    /** Incoming: playback state (0=stopped, 1=playing) */
     PLAYBACK_STATE: 0x4E,
+    /** Incoming: recording state */
+    RECORDING_STATE: 0x4F,
+
+    // Playback control
     START_PLAYBACK: 0x50,
-    STOP_PLAYBACK: 0x51
+    STOP_PLAYBACK: 0x51,
+    /** Mute specific tracks */
+    MUTE_TRACKS: 0x52,
+
+    // Map playback (multi-track arrangement?)
+    SET_PLAYBACK_MAP: 0x53,
+    START_MAP_PLAYBACK: 0x54,
+    DISABLE_MAP_PLAYBACK: 0x55
 };
 
 /**

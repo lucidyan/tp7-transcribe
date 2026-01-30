@@ -1,10 +1,11 @@
 // BLE Connection and TP-7 Communication
 // ======================================
 
-import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI } from './constants.js';
-import { midi7bitUnpack, readUint32LE, frame, cmd } from './midi.js';
+import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI, TE_CMD } from './constants.js';
+import { midi7bitUnpack, readUint32LE, frame, cmd, greeting } from './midi.js';
 import { elements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
+
 
 /**
  * Handle incoming BLE notification
@@ -107,9 +108,53 @@ export function handleNotification(event) {
                 log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
                 break;
             }
+
+            // SESSION_ACTIVE - session status response
+            if (evt === CMD.SESSION_ACTIVE && i + 1 < data.length) {
+                const active = (data[i+1] === 1);
+                log(`Session: ${active ? 'active' : 'inactive'}`);
+                break;
+            }
+
+            // RECORDING_STATE - recording status
+            if (evt === CMD.RECORDING_STATE && i + 1 < data.length) {
+                state.tp7Recording = (data[i+1] === 1);
+                log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
+                break;
+            }
+
+            // AUDIO_COMPLETE - transfer complete signal
+            if (evt === CMD.AUDIO_COMPLETE) {
+                log('Audio transfer complete signal received');
+                break;
+            }
+        }
+
+        // Check for GREETING response (at position 8, not wrapped in 0x7F)
+        // Format: F0 00 20 76 19 40 20 [rid] 01 00 00 [device_info...] F7
+        for (let i = 3; i < data.length - 10; i++) {
+            if (data[i] === SYSEX.START &&
+                data[i+1] === SYSEX.MFG_1 &&
+                data[i+2] === SYSEX.MFG_2 &&
+                data[i+3] === SYSEX.MFG_3 &&
+                data[i+8] === TE_CMD.GREETING) {
+                // Extract device info string
+                const infoBytes = [];
+                for (let j = i + 11; j < data.length && data[j] !== SYSEX.END; j++) {
+                    if (data[j] < MIDI.HIGH_BIT && data[j] !== 0) {
+                        infoBytes.push(data[j]);
+                    }
+                }
+                if (infoBytes.length > 0) {
+                    const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
+                    log(`TP-7: ${infoStr}`);
+                }
+                break;
+            }
         }
     }
 }
+
 
 /**
  * Connect to TP-7 device via BLE
@@ -139,9 +184,17 @@ export async function connect() {
         elements.disconnectBtn.classList.remove('hidden');
         elements.trackSection.classList.remove('hidden');
 
-        await sleep(500);
+        await sleep(300);
+
+        // Send GREETING first (official app pattern)
+        log('Sending greeting...');
+        await state.characteristic.writeValueWithoutResponse(frame(greeting(1)));
+
+        await sleep(150);
+
+        // Then START_SESSION
         log('Starting session...');
-        await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, 1)));
+        await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, 2)));
 
         await sleep(2000);
 
@@ -170,6 +223,7 @@ export function onDisconnected() {
     elements.transcribeBtn.disabled = !state.transferredSamples;
     state.characteristic = null;
     state.tp7Playing = false;
+    state.tp7Recording = false;
     elements.tp7PlayBtn.textContent = '▶';
 }
 

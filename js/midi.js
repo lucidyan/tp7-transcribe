@@ -1,7 +1,7 @@
 // MIDI Encoding/Decoding Utilities
 // =================================
 
-import { MIDI, SYSEX, BLE_TS, PKT } from './constants.js';
+import { MIDI, SYSEX, BLE_TS, PKT, TE_CMD } from './constants.js';
 
 /**
  * Unpack MIDI 7-bit encoded data (standard SysEx encoding)
@@ -107,7 +107,8 @@ export function frame(sysex) {
 }
 
 /**
- * Build TP-7 command SysEx message
+ * Build TP-7 product-specific command SysEx message
+ * Uses TE_COMMAND_PRODUCT_SPECIFIC (0x7F) wrapper
  * @param {number} cmdByte - Command byte from CMD enum
  * @param {number} rid - Request ID
  * @param {number[]} [args=[]] - Optional command arguments
@@ -123,7 +124,7 @@ export function cmd(cmdByte, rid, args = []) {
     msg[5] = SYSEX.PROTO_1;
     msg[6] = SYSEX.PROTO_2;
     msg[7] = rid & SYSEX.MAX_7BIT;
-    msg[8] = SYSEX.MAX_7BIT;
+    msg[8] = TE_CMD.PRODUCT_SPECIFIC;  // 0x7F - product specific wrapper
     msg[9] = (rid >> 7) & SYSEX.MAX_7BIT;
     msg[10] = cmdByte;
     for (let i = 0; i < args.length; i++) {
@@ -131,4 +132,27 @@ export function cmd(cmdByte, rid, args = []) {
     }
     msg[msg.length - 1] = SYSEX.END;
     return msg;
+}
+
+/**
+ * Build TP-7 GREETING SysEx message
+ * This is a top-level TE command (not product-specific)
+ * Used as keepalive ping to maintain session
+ * @param {number} rid - Request ID
+ * @returns {Uint8Array} Complete SysEx message
+ */
+export function greeting(rid) {
+    return new Uint8Array([
+        SYSEX.START,
+        SYSEX.MFG_1,
+        SYSEX.MFG_2,
+        SYSEX.MFG_3,
+        SYSEX.DEVICE,
+        SYSEX.PROTO_1,
+        SYSEX.PROTO_2,
+        rid & SYSEX.MAX_7BIT,
+        TE_CMD.GREETING,  // 0x01 - direct greeting (not 0x7F wrapped)
+        (rid >> 7) & SYSEX.MAX_7BIT,
+        SYSEX.END
+    ]);
 }
