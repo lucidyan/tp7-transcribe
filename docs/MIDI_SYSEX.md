@@ -67,23 +67,34 @@ All writes to TE Custom require a 1-byte prefix:
 
 ## MIDI 7-bit Encoding
 
-SysEx payloads use standard MIDI 7-bit encoding (all data bytes must be < 0x80).
+SysEx data bytes must be < 0x80. Two encoding formats are used:
 
-### Format
+### Format 1: Group Packing (TRACK_EVENT)
 
-Every 8 bytes: `[MSB] [d1] [d2] [d3] [d4] [d5] [d6] [d7]`
+Every 8 bytes: `[MSB] [d0] [d1] [d2] [d3] [d4] [d5] [d6]`
 
-- **MSB byte:** Bit N indicates data byte N needs +0x80 to restore bit 7
-- **Data bytes:** Transmitted with bit 7 cleared
+| MSB bit | Applies to |
+|---------|------------|
+| 0 | d0 |
+| 1 | d1 |
+| 2 | d2 |
+| 3 | d3 |
+| 4 | d4 |
+| 5 | d5 |
+| 6 | d6 |
 
-### Unpacking
+### Format 2: Inline MSB (POSITION_EVENT, SET_POSITION)
 
-```
-MSB bit:   0     1     2     3     4     5     6
-Applies:   d1    d2    d3    d4    d5    d6    d7
-```
+Product-specific commands: `7F [MSB] [CMD] [d0] [d1] [d2] [d3]`
 
-If MSB bit N is set, add 0x80 to data byte N.
+| MSB bit | Applies to |
+|---------|------------|
+| 1 (0x02) | d0 |
+| 2 (0x04) | d1 |
+| 3 (0x08) | d2 |
+| 4 (0x10) | d3 |
+
+**Note:** Bits start at 1, not 0!
 
 ---
 
@@ -158,16 +169,37 @@ Contains file metadata. Requires MIDI 7-bit unpacking.
 
 ## POSITION_EVENT (0x4D)
 
-Playback position update. Requires MIDI 7-bit unpacking.
+Playback position update. Uses Format 2 (inline MSB).
 
-### Unpacked Structure
+### Wire Format
+
+`7F [MSB] 4D [b0] [b1] [b2] [b3]`
+
+### Decoded Structure
 
 | Offset | Size | Type | Field |
 |--------|------|------|-------|
-| 0 | 1 | uint8 | Command (0x4D) |
-| 1 | 4 | LE32 | Position (milliseconds) |
+| 0 | 4 | LE32 | Position (milliseconds) |
 
 **Seconds = position / 1000**
+
+**Note:** MSB encoding required for positions 32-65 seconds (byte[1] >= 128).
+
+---
+
+## SET_POSITION (0x4C)
+
+Set playback position. Uses Format 2 (inline MSB).
+
+### Wire Format
+
+`7F [MSB] 4C [b0] [b1] [b2] [b3]`
+
+### Arguments
+
+| Offset | Size | Type | Field |
+|--------|------|------|-------|
+| 0 | 4 | LE32 | Position (milliseconds) |
 
 ---
 
