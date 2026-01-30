@@ -8,6 +8,21 @@
 const TE_CUSTOM_SERVICE = 'cc12911c-ce96-4100-9db2-35b1b534d5cf';
 const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
 
+// TP-7 Commands
+const CMD = {
+    START_SESSION: 0x40,
+    STOP_SESSION: 0x41,
+    ENTER_FILE_TRANSFER: 0x43,
+    QUIT_FILE_TRANSFER: 0x44,
+    REQUEST_AUDIO: 0x46,
+    TRACK_EVENT: 0x4B,
+    SET_POSITION: 0x4C,
+    POSITION_EVENT: 0x4D,
+    PLAYBACK_STATE: 0x4E,
+    START_PLAYBACK: 0x50,
+    STOP_PLAYBACK: 0x51
+};
+
 // ADPCM decoding tables
 const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 const STEP_TABLE = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
@@ -92,7 +107,8 @@ let lastWavBlob = null;
 let audioElement = null; // Fallback for iOS
 let tp7Playing = false;
 let tp7FileDuration = 0;
-let tp7NumFrames = 0; // For transfer progress calculation
+let tp7NumFrames = 0;
+let tp7SampleRate = 0;
 let tp7CurrentPosition = 0;
 let sliderDragging = false; // Prevent position updates while dragging
 let transferredFilename = null;
@@ -472,57 +488,53 @@ function handleNotification(event) {
         packets.push({ type: 3, payload: payload });
         if (packets.length % 200 === 0) {
             const totalBytes = packets.reduce((sum, p) => sum + p.payload.length, 0);
-            const pct = Math.min(95, Math.round(packets.length / 100));
-            log(`Transfer: ${pct}% (${Math.round(totalBytes/1024)}KB)`);
-            setProgress(pct);
+            const kb = Math.round(totalBytes / 1024);
+            const dots = '.'.repeat((Math.floor(packets.length / 200) % 3) + 1);
+            // Estimate: ADPCM 4-bit @ 16kHz = 8000 bytes/sec
+            const estTotal = tp7FileDuration > 0 ? Math.round(tp7FileDuration * 8000) : 0;
+            const pct = estTotal > 0 ? Math.min(99, Math.round(totalBytes / estTotal * 100)) : 0;
+            const pctStr = pct > 0 ? `${pct}% ` : '';
+            transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
+            log(`Transfer: ${pctStr}(${kb}KB)`);
         }
     } else if (pktType === 0x01) { // MIDI event
         // Look for event markers in packet
-        for (let i = 0; i < data.length - 2; i++) {
+        for (let i = 3; i < data.length - 5; i++) {
             const evt = data[i];
 
-            // TRACK_EVENT (0x4B) - Contains file metadata including duration
-            if (evt === 0x4b) {
+            // TRACK_EVENT (0x4B) - file info
+            if (evt === CMD.TRACK_EVENT) {
+                // Extract sampleRate/numFrames via MIDI 7-bit unpack
                 const msbPos = i - 1;
-                if (msbPos < 0 || data[msbPos] >= 0x80) {
-                    log(`TRACK: No MSB byte found at pos ${msbPos}`, 'error');
-                    break;
+                if (msbPos >= 0 && data[msbPos] < 0x80) {
+                    const packed = [];
+                    for (let j = msbPos; j < data.length && data[j] !== 0xF7; j++) {
+                        if (data[j] < 0x80) packed.push(data[j]);
+                    }
+                    const unpacked = midi7bitUnpack(packed);
+                    if (unpacked.length >= 9 && unpacked[0] === CMD.TRACK_EVENT) {
+                        tp7SampleRate = readUint32LE(unpacked, 1);
+                        tp7NumFrames = readUint32LE(unpacked, 5);
+                        tp7FileDuration = tp7SampleRate > 0 ? tp7NumFrames / tp7SampleRate : 0;
+                        if (tp7FileDuration > 0) {
+                            tp7Duration.textContent = formatTime(tp7FileDuration);
+                        }
+                    }
                 }
-
-                const packed = [];
-                for (let j = msbPos; j < data.length; j++) {
-                    if (data[j] === 0xF7) break;
-                    if (data[j] < 0x80) packed.push(data[j]);
+                // Extract pathBytes raw (for transfer)
+                const cleaned = [];
+                for (let j = i + 1; j < data.length; j++) {
+                    if (data[j] < 0x80 && data[j] !== 0xF7) {
+                        cleaned.push(data[j]);
+                    }
                 }
-
-                const unpacked = midi7bitUnpack(packed);
-
-                if (unpacked.length < 10 || unpacked[0] !== 0x4B) {
-                    log(`TRACK: Bad unpacked data`, 'error');
-                    break;
-                }
-
-                const sampleRate = readUint32LE(unpacked, 1);
-                const numFrames = readUint32LE(unpacked, 5);
-                const duration = sampleRate > 0 ? numFrames / sampleRate : 0;
-
-                if (duration > 1 && duration < 36000 && sampleRate >= 8000) {
-                    tp7FileDuration = duration;
-                    tp7NumFrames = numFrames;
-                    tp7Duration.textContent = formatTime(duration);
-                }
-
-                const str = new TextDecoder().decode(new Uint8Array(unpacked));
+                const str = new TextDecoder().decode(new Uint8Array(cleaned));
                 const idx = str.indexOf('recor');
                 if (idx >= 0) {
-                    pathBytes = Array.from(unpacked.slice(idx));
+                    pathBytes = cleaned.slice(idx);
                     const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
-
-                    if (currentFilename !== cleanName) {
-                        log(`File: ${cleanName}`, 'success');
-                    }
-
                     currentFilename = cleanName;
+                    log(`File: ${cleanName}`, 'success');
                     filenameEl.textContent = cleanName;
                     trackSection.classList.remove('hidden');
                     updateButtonStates();
@@ -531,7 +543,7 @@ function handleNotification(event) {
             }
 
             // POSITION_EVENT (0x4D) - playback position (7-bit encoded)
-            if (evt === 0x4d) {
+            if (evt === CMD.POSITION_EVENT) {
                 const posBytes = [];
                 for (let j = i + 1; j < data.length && posBytes.length < 4; j++) {
                     if (data[j] < 0x80) posBytes.push(data[j]);
@@ -561,7 +573,7 @@ function handleNotification(event) {
             }
 
             // PLAYBACK_STATE (0x4E)
-            if (evt === 0x4e && i + 1 < data.length) {
+            if (evt === CMD.PLAYBACK_STATE && i + 1 < data.length) {
                 tp7Playing = (data[i+1] === 1);
                 tp7PlayBtn.textContent = tp7Playing ? '⏸' : '▶';
                 log(`TP-7: ${tp7Playing ? 'Playing' : 'Stopped'}`);
@@ -600,7 +612,7 @@ async function connect() {
         // Start session
         await sleep(500);
         log('Starting session...');
-        await characteristic.writeValueWithoutResponse(frame(cmd(0x40, 1)));
+        await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, 1)));
 
         await sleep(2000);
 
@@ -656,7 +668,7 @@ function sleep(ms) {
 async function tp7Play() {
     if (!characteristic) return;
     log('TP-7: Play');
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x50, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & 0x7F)));
     tp7Playing = true;
     tp7PlayBtn.textContent = '⏸';
 }
@@ -664,7 +676,7 @@ async function tp7Play() {
 async function tp7Pause() {
     if (!characteristic) return;
     log('TP-7: Pause');
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x51, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & 0x7F)));
     tp7Playing = false;
     tp7PlayBtn.textContent = '▶';
 }
@@ -672,7 +684,7 @@ async function tp7Pause() {
 async function tp7Stop() {
     if (!characteristic) return;
     log('TP-7: Stop');
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x51, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & 0x7F)));
     tp7Playing = false;
     tp7PlayBtn.textContent = '▶';
 
@@ -694,8 +706,8 @@ async function tp7SeekTo(seconds) {
         (pos >> 14) & 0x7F,
         (pos >> 21) & 0x7F
     ];
-    log(`Seek: ${formatTime(seconds)} pos=${pos} [${args.map(x=>x.toString(16)).join(' ')}]`);
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x4C, Date.now() & 0x7F, args)));
+    log(`Seek: ${formatTime(seconds)} pos=${pos}`);
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.SET_POSITION, Date.now() & 0x7F, args)));
 
     tp7CurrentPosition = seconds;
     tp7Current.textContent = formatTime(seconds);
@@ -722,11 +734,11 @@ async function transferAudio() {
 
     log('Starting transfer...');
     const pathArray = [0].concat(Array.from(pathBytes));
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x43, 2, pathArray)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.ENTER_FILE_TRANSFER, 2, pathArray)));
     await sleep(1000);
 
     log('Requesting audio...');
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x46, 3, [0, 0, 0, 0, 0, 0x7f, 0x7f, 0x7f, 0x7f])));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, 0x7f, 0x7f, 0x7f, 0x7f])));
 
     // Wait for transfer
     let lastCount = 0;
@@ -747,10 +759,9 @@ async function transferAudio() {
     setProgress(100);
     statusText.textContent = 'Transfer complete';
 
-    // Close transfer
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x44, 4)));
+    // Close file transfer (but keep session open)
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.QUIT_FILE_TRANSFER, 4)));
     await sleep(300);
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x41, 5)));
 
     return decodeAudio();
 }
@@ -1224,7 +1235,7 @@ async function refreshTrack() {
     transferBtn.disabled = true;
 
     log('Refreshing...');
-    await characteristic.writeValueWithoutResponse(frame(cmd(0x40, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & 0x7F)));
 
     await sleep(2000);
 
