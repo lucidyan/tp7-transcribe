@@ -177,11 +177,36 @@ button.primary:active:not(:disabled) {
     min-width: 0;
 }
 
+.filename-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
 .track-info .filename {
     font-family: var(--font-mono);
     color: var(--text);
     font-size: 1rem;
     word-break: break-all;
+}
+
+.preview-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 1.1rem;
+    flex-shrink: 0;
+    opacity: 0.3;
+}
+
+.preview-btn:not(:disabled) {
+    opacity: 1;
+}
+
+.preview-btn.playing {
+    background: var(--accent);
+    border-color: var(--accent);
 }
 
 .track-info .track-duration {

@@ -6,6 +6,17 @@ import { midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting } from '
 import { elements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
 
+// Preview sync functions - will be set by main.js
+let onPreviewPlay = null;
+let onPreviewPause = null;
+let onPreviewSeek = null;
+
+export function setPreviewCallbacks(play, pause, seek) {
+    onPreviewPlay = play;
+    onPreviewPause = pause;
+    onPreviewSeek = seek;
+}
+
 
 
 
@@ -349,6 +360,7 @@ export async function tp7Play() {
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     state.tp7Playing = true;
     elements.tp7PlayBtn.textContent = '⏸';
+    if (onPreviewPlay) onPreviewPlay();
 }
 
 /**
@@ -360,6 +372,7 @@ export async function tp7Pause() {
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
+    if (onPreviewPause) onPreviewPause();
 }
 
 /**
@@ -371,6 +384,7 @@ export async function tp7Stop() {
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
+    if (onPreviewPause) onPreviewPause();
 
     await sleep(100);
     await tp7SeekTo(0);
@@ -407,6 +421,7 @@ export async function tp7SeekTo(seconds) {
     if (state.tp7FileDuration > 0) {
         elements.tp7Seek.value = (seconds / state.tp7FileDuration) * 100;
     }
+    if (onPreviewSeek) onPreviewSeek(seconds);
 }
 
 /**

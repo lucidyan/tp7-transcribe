@@ -11,6 +11,7 @@
  * @property {HTMLElement} statusText
  * @property {HTMLElement} trackSection
  * @property {HTMLElement} filenameEl
+ * @property {HTMLButtonElement} previewBtn
  * @property {HTMLElement} trackMetaEl
  * @property {HTMLElement} deviceInfoSection
  * @property {HTMLElement} deviceInfoEl
@@ -59,6 +60,7 @@ export const elements = {
     statusText: null,
     trackSection: null,
     filenameEl: null,
+    previewBtn: null,
     trackMetaEl: null,
     deviceInfoSection: null,
     deviceInfoEl: null,
@@ -109,6 +111,7 @@ export function initElements() {
     elements.statusText = document.getElementById('status-text');
     elements.trackSection = document.getElementById('track-section');
     elements.filenameEl = document.getElementById('filename');
+    elements.previewBtn = document.getElementById('preview-btn');
     elements.trackMetaEl = document.getElementById('track-meta');
     elements.deviceInfoSection = document.getElementById('device-info-section');
     elements.deviceInfoEl = document.getElementById('device-info');

@@ -4,7 +4,7 @@
 import { CMD, SYSEX } from './constants.js';
 import { frame, cmd } from './midi.js';
 import { decodeADPCM, createWavBlob } from './adpcm.js';
-import { elements, log, formatTime, setProgress, sleep } from './ui.js';
+import { elements, log, formatTime, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
 import { updateButtonStates } from './ble.js';
 
@@ -14,8 +14,6 @@ import { updateButtonStates } from './ble.js';
  */
 export async function transferAudio() {
     resetPackets();
-    setProgress(0);
-    elements.progressFill.parentElement.style.display = state.tp7FileDuration > 0 ? '' : 'none';
 
     log('Starting transfer...');
     const pathArray = [0].concat(Array.from(state.pathBytes));
@@ -41,7 +39,6 @@ export async function transferAudio() {
 
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
     log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes/1024)}KB`, 'success');
-    setProgress(100);
     elements.statusText.textContent = 'Transfer complete';
 
     // Close file transfer (but keep session open)
@@ -70,6 +67,12 @@ export async function runTransfer() {
         state.transferredSamples = samples;
         state.transferredFilename = state.currentFilename;
         state.lastWavBlob = createWavBlob(samples);
+
+        // Enable preview button
+        if (elements.previewBtn) {
+            elements.previewBtn.disabled = false;
+            log('Preview enabled');
+        }
 
         log(`Transfer complete`, 'success');
         updateButtonStates();

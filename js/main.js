@@ -6,7 +6,7 @@
 
 import { elements, initElements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo } from './ble.js';
+import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, setPreviewCallbacks } from './ble.js';
 import { play, stop, handleTimelineSeek } from './audio.js';
 import { transcribe, displayTranscription, copyTranscription, downloadWav } from './transcribe.js';
 import { runTransfer } from './transfer.js';
@@ -202,6 +202,79 @@ elements.tp7PlayBtn.addEventListener('click', () => {
 elements.tp7StopBtn.addEventListener('click', tp7Stop);
 elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly'));
 elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly'));
+
+// Preview audio playback - synced with TP-7 controls
+let previewAudio = null;
+let previewBlobUrl = null;
+let previewEnabled = false; // Whether local preview is active
+
+function ensurePreviewAudio() {
+    if (!state.lastWavBlob) return false;
+    if (!previewAudio || previewAudio.src !== previewBlobUrl) {
+        if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+        previewBlobUrl = URL.createObjectURL(state.lastWavBlob);
+        previewAudio = new Audio(previewBlobUrl);
+        previewAudio.onended = () => {
+            elements.previewBtn.textContent = '🔇';
+            elements.previewBtn.classList.remove('playing');
+        };
+    }
+    return true;
+}
+
+function togglePreview() {
+    if (!state.lastWavBlob) {
+        log('No audio to preview', 'error');
+        return;
+    }
+
+    previewEnabled = !previewEnabled;
+
+    if (previewEnabled) {
+        elements.previewBtn.textContent = '🔊';
+        elements.previewBtn.classList.add('playing');
+        log('Preview ON - synced with TP-7');
+        // If TP-7 is playing, start local audio too
+        if (state.tp7Playing && ensurePreviewAudio()) {
+            previewAudio.currentTime = state.tp7CurrentPosition;
+            previewAudio.play();
+        }
+    } else {
+        elements.previewBtn.textContent = '🔇';
+        elements.previewBtn.classList.remove('playing');
+        if (previewAudio) {
+            previewAudio.pause();
+        }
+        log('Preview OFF');
+    }
+}
+
+// Sync local audio with TP-7 play
+function syncPreviewPlay() {
+    if (previewEnabled && ensurePreviewAudio()) {
+        previewAudio.currentTime = state.tp7CurrentPosition;
+        previewAudio.play();
+    }
+}
+
+// Sync local audio with TP-7 pause/stop
+function syncPreviewPause() {
+    if (previewAudio && !previewAudio.paused) {
+        previewAudio.pause();
+    }
+}
+
+// Sync local audio with TP-7 seek
+function syncPreviewSeek(seconds) {
+    if (previewEnabled && previewAudio) {
+        previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
+    }
+}
+
+// Register callbacks with BLE module
+setPreviewCallbacks(syncPreviewPlay, syncPreviewPause, syncPreviewSeek);
+
+elements.previewBtn.addEventListener('click', togglePreview);
 
 // TP-7 Seek slider handlers
 function handleTp7SeekDrag() {
