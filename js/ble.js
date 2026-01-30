@@ -10,11 +10,15 @@ import { state } from './state.js';
 let onPreviewPlay = null;
 let onPreviewPause = null;
 let onPreviewSeek = null;
+let onPreviewReset = null;
+let onPositionUpdate = null;
 
-export function setPreviewCallbacks(play, pause, seek) {
+export function setPreviewCallbacks(play, pause, seek, reset, position) {
     onPreviewPlay = play;
     onPreviewPause = pause;
     onPreviewSeek = seek;
+    onPreviewReset = reset;
+    onPositionUpdate = position;
 }
 
 
@@ -94,6 +98,30 @@ export function handleNotification(event) {
                 if (idx >= 0) {
                     state.pathBytes = cleaned.slice(idx);
                     const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
+
+                    // If track changed, reset transferred audio
+                    if (state.currentFilename && state.currentFilename !== cleanName) {
+                        state.transferredSamples = null;
+                        state.transferredFilename = null;
+                        state.lastWavBlob = null;
+                        state.words = [];
+                        if (elements.previewBtn) {
+                            elements.previewBtn.disabled = true;
+                            elements.previewBtn.textContent = '🔇';
+                            elements.previewBtn.classList.remove('playing');
+                        }
+                        // Hide transcription if track changed
+                        if (elements.resultSection) {
+                            elements.resultSection.classList.add('hidden');
+                        }
+                        if (elements.tp7Words) {
+                            elements.tp7Words.innerHTML = '';
+                        }
+                        // Stop and reset preview audio
+                        if (onPreviewReset) onPreviewReset();
+                        log('Track changed, preview reset');
+                    }
+
                     state.currentFilename = cleanName;
                     log(`File: ${cleanName}`, 'success');
                     elements.filenameEl.textContent = cleanName;
@@ -137,6 +165,9 @@ export function handleNotification(event) {
                             elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
                         }
                     }
+
+                    // Update word highlighting
+                    if (onPositionUpdate) onPositionUpdate(seconds);
                 }
                 break;
             }
@@ -243,6 +274,7 @@ export async function connect() {
 
         log('Connecting...');
         const server = await state.bleDevice.gatt.connect();
+
         const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
         state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
 

@@ -4,7 +4,12 @@
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
-import { seekTo } from './audio.js';
+
+// Will be set by main.js
+let onWordSeek = null;
+export function setWordSeekCallback(fn) {
+    onWordSeek = fn;
+}
 
 /**
  * @typedef {import('./providers.js').Providers} Providers
@@ -119,30 +124,32 @@ export function displayTranscription(result, samples) {
             span.textContent = wordText + ' ';
             span.dataset.index = i;
             span.dataset.start = word.start;
-            span.addEventListener('click', () => seekTo(word.start));
+            span.addEventListener('click', () => {
+                if (onWordSeek) onWordSeek(word.start);
+            });
             elements.transcriptionEl.appendChild(span);
         });
     } else {
         elements.transcriptionEl.textContent = state.transcriptionText;
     }
 
-    elements.timelineWords.innerHTML = '';
-    state.words.forEach((word, i) => {
-        const marker = document.createElement('div');
-        marker.className = 'timeline-word';
-        marker.style.left = (word.start / duration * 100) + '%';
-        marker.style.width = Math.max(2, (word.end - word.start) / duration * 100) + '%';
-        marker.dataset.index = i;
-        elements.timelineWords.appendChild(marker);
-    });
+    // Render word density on TP-7 timeline
+    if (elements.tp7Words) {
+        elements.tp7Words.innerHTML = '';
+        state.words.forEach((word, i) => {
+            const marker = document.createElement('div');
+            marker.className = 'tp7-word';
+            marker.style.left = (word.start / duration * 100) + '%';
+            marker.style.width = Math.max(0.5, (word.end - word.start) / duration * 100) + '%';
+            elements.tp7Words.appendChild(marker);
+        });
+    }
 
     state.pendingSamples = samples;
     state.audioBuffer = null;
-    elements.totalTimeEl.textContent = formatTime(duration);
-    elements.currentTimeEl.textContent = '0:00';
 
     elements.resultSection.classList.remove('hidden');
-    log(`Ready to play: ${formatTime(duration)}`);
+    log(`Transcription: ${state.words.length} words`);
 }
 
 /**

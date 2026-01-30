@@ -7,8 +7,7 @@
 import { elements, initElements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
 import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, setPreviewCallbacks } from './ble.js';
-import { play, stop, handleTimelineSeek } from './audio.js';
-import { transcribe, displayTranscription, copyTranscription, downloadWav } from './transcribe.js';
+import { transcribe, displayTranscription, copyTranscription, downloadWav, setWordSeekCallback } from './transcribe.js';
 import { runTransfer } from './transfer.js';
 import { BUILTIN_PROVIDERS, loadProviders, saveCustomProviders, loadApiKey, saveApiKey } from './providers.js';
 
@@ -186,8 +185,6 @@ elements.connectBtn.addEventListener('click', connect);
 elements.disconnectBtn.addEventListener('click', disconnect);
 elements.transferBtn.addEventListener('click', runTransfer);
 elements.transcribeBtn.addEventListener('click', runTranscribe);
-elements.playBtn.addEventListener('click', play);
-elements.stopBtn.addEventListener('click', stop);
 elements.copyBtn.addEventListener('click', copyTranscription);
 elements.downloadBtn.addEventListener('click', downloadWav);
 
@@ -271,8 +268,74 @@ function syncPreviewSeek(seconds) {
     }
 }
 
+// Reset preview when track changes
+function resetPreview() {
+    previewEnabled = false;
+    lastActiveWordIndex = -1;
+    if (previewAudio) {
+        previewAudio.pause();
+        previewAudio = null;
+    }
+    if (previewBlobUrl) {
+        URL.revokeObjectURL(previewBlobUrl);
+        previewBlobUrl = null;
+    }
+}
+
+// Highlight active word and auto-scroll
+let lastActiveWordIndex = -1;
+
+function updateWordHighlight(seconds) {
+    if (!state.words || state.words.length === 0) return;
+
+    // Find active word
+    let activeIndex = -1;
+    for (let i = 0; i < state.words.length; i++) {
+        const word = state.words[i];
+        if (seconds >= word.start && seconds <= word.end) {
+            activeIndex = i;
+            break;
+        }
+    }
+
+    // Skip if same word
+    if (activeIndex === lastActiveWordIndex) return;
+    lastActiveWordIndex = activeIndex;
+
+    // Update transcription text highlighting
+    const wordSpans = elements.transcriptionEl.querySelectorAll('.word');
+    wordSpans.forEach((span, i) => {
+        span.classList.toggle('active', i === activeIndex);
+    });
+
+    // Update timeline word highlighting
+    const timelineWords = elements.tp7Words?.querySelectorAll('.tp7-word');
+    if (timelineWords) {
+        timelineWords.forEach((el, i) => {
+            el.classList.toggle('active', i === activeIndex);
+        });
+    }
+
+    // Auto-scroll transcription
+    if (activeIndex >= 0 && wordSpans[activeIndex]) {
+        const activeSpan = wordSpans[activeIndex];
+        const container = elements.transcriptionEl;
+        const spanRect = activeSpan.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+
+        if (spanRect.top < containerRect.top || spanRect.bottom > containerRect.bottom) {
+            activeSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+}
+
 // Register callbacks with BLE module
-setPreviewCallbacks(syncPreviewPlay, syncPreviewPause, syncPreviewSeek);
+setPreviewCallbacks(syncPreviewPlay, syncPreviewPause, syncPreviewSeek, resetPreview, updateWordHighlight);
+
+// Word click seeks both TP-7 and preview
+setWordSeekCallback((seconds) => {
+    tp7SeekTo(seconds);
+});
 
 elements.previewBtn.addEventListener('click', togglePreview);
 
@@ -327,11 +390,6 @@ function updateSliderFromTouch(e) {
         elements.tp7Current.textContent = formatTime((pct / 100) * state.tp7FileDuration);
     }
 }
-
-// Timeline events
-elements.timeline.addEventListener('click', handleTimelineSeek);
-elements.timeline.addEventListener('touchstart', handleTimelineSeek, { passive: false });
-elements.timeline.addEventListener('touchmove', handleTimelineSeek, { passive: false });
 
 log('Ready. Connect to TP-7 to begin.');
 

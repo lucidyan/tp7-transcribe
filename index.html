@@ -57,13 +57,28 @@
                         <button id="tp7-next-btn" class="transport-btn" disabled>⏭</button>
                     </div>
                     <div class="tp7-timeline">
-                        <input type="range" id="tp7-seek" min="0" max="100" value="0" step="1">
+                        <div class="tp7-slider-container">
+                            <div class="tp7-words" id="tp7-words"></div>
+                            <input type="range" id="tp7-seek" min="0" max="100" value="0" step="1">
+                        </div>
                         <div class="tp7-time">
                             <span id="tp7-current">0:00</span>
                             <span id="tp7-duration">--:--</span>
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <!-- Transcription Result (right after track) -->
+            <div id="result-section" class="section hidden">
+                <div class="result-header">
+                    <h2>Transcription</h2>
+                    <div class="result-actions">
+                        <button id="download-btn" class="small-btn">WAV</button>
+                        <button id="copy-btn" class="small-btn">Copy</button>
+                    </div>
+                </div>
+                <div class="transcription" id="transcription"></div>
             </div>
 
             <!-- Transfer & Transcribe -->
@@ -75,31 +90,6 @@
                 </div>
             </div>
 
-            <!-- Result -->
-            <div id="result-section" class="section hidden">
-                <div class="result-header">
-                    <h2>Transcription</h2>
-                    <div class="result-actions">
-                        <button id="download-btn" class="small-btn">WAV</button>
-                        <button id="copy-btn" class="small-btn">Copy</button>
-                    </div>
-                </div>
-                <div class="transcription" id="transcription"></div>
-                <div class="player">
-                    <div class="player-controls">
-                        <button class="play-btn" id="play-btn">▶</button>
-                        <button class="stop-btn" id="stop-btn">⏹</button>
-                        <span class="time-display">
-                            <span id="current-time">0:00</span> / <span id="total-time">0:00</span>
-                        </span>
-                    </div>
-                    <div class="timeline" id="timeline">
-                        <div class="timeline-progress" id="timeline-progress"></div>
-                        <div class="timeline-words" id="timeline-words"></div>
-                        <div class="timeline-cursor" id="timeline-cursor"></div>
-                    </div>
-                </div>
-            </div>
 
             <!-- Settings -->
             <div class="settings collapsed" id="settingsBlock">

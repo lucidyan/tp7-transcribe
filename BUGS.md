@@ -1,5 +1,18 @@
 # Known Bugs & TODO
 
+## TODO: USB MIDI SysEx Support
+
+**Status:** Not implemented
+
+The TP-7 supports the same MIDI SysEx protocol over USB, not just BLE. This could enable:
+- Faster/more reliable transfers on desktop
+- No BLE connection issues
+- Web MIDI API support in browsers
+
+Implementation would use the Web MIDI API instead of Web Bluetooth.
+
+---
+
 ## TODO: Smooth Slider Interpolation
 
 **Status:** Deferred

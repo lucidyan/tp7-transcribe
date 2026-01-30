@@ -62,6 +62,9 @@ export async function runTransfer() {
     elements.transferBtn.disabled = true;
     elements.transferBtn.textContent = 'Transferring...';
 
+    // Yield to let UI update
+    await sleep(0);
+
     try {
         const samples = await transferAudio();
         state.transferredSamples = samples;

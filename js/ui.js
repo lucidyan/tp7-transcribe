@@ -20,8 +20,6 @@
  * @property {HTMLElement} transcriptionEl
  * @property {HTMLButtonElement} copyBtn
  * @property {HTMLButtonElement} downloadBtn
- * @property {HTMLButtonElement} playBtn
- * @property {HTMLButtonElement} stopBtn
  * @property {HTMLButtonElement} tp7PlayBtn
  * @property {HTMLButtonElement} tp7StopBtn
  * @property {HTMLButtonElement} tp7PrevBtn
@@ -29,12 +27,7 @@
  * @property {HTMLInputElement} tp7Seek
  * @property {HTMLElement} tp7Current
  * @property {HTMLElement} tp7Duration
- * @property {HTMLElement} currentTimeEl
- * @property {HTMLElement} totalTimeEl
- * @property {HTMLElement} timeline
- * @property {HTMLElement} timelineProgress
- * @property {HTMLElement} timelineWords
- * @property {HTMLElement} timelineCursor
+ * @property {HTMLElement} tp7Words
  * @property {HTMLElement} settingsBlock
  * @property {HTMLElement} settingsToggle
  * @property {HTMLSelectElement} providerSelect
@@ -69,8 +62,6 @@ export const elements = {
     transcriptionEl: null,
     copyBtn: null,
     downloadBtn: null,
-    playBtn: null,
-    stopBtn: null,
     tp7PlayBtn: null,
     tp7StopBtn: null,
     tp7PrevBtn: null,
@@ -78,12 +69,7 @@ export const elements = {
     tp7Seek: null,
     tp7Current: null,
     tp7Duration: null,
-    currentTimeEl: null,
-    totalTimeEl: null,
-    timeline: null,
-    timelineProgress: null,
-    timelineWords: null,
-    timelineCursor: null,
+    tp7Words: null,
     settingsBlock: null,
     settingsToggle: null,
     providerSelect: null,
@@ -120,8 +106,6 @@ export function initElements() {
     elements.transcriptionEl = document.getElementById('transcription');
     elements.copyBtn = document.getElementById('copy-btn');
     elements.downloadBtn = document.getElementById('download-btn');
-    elements.playBtn = document.getElementById('play-btn');
-    elements.stopBtn = document.getElementById('stop-btn');
     elements.tp7PlayBtn = document.getElementById('tp7-play-btn');
     elements.tp7StopBtn = document.getElementById('tp7-stop-btn');
     elements.tp7PrevBtn = document.getElementById('tp7-prev-btn');
@@ -129,12 +113,7 @@ export function initElements() {
     elements.tp7Seek = document.getElementById('tp7-seek');
     elements.tp7Current = document.getElementById('tp7-current');
     elements.tp7Duration = document.getElementById('tp7-duration');
-    elements.currentTimeEl = document.getElementById('current-time');
-    elements.totalTimeEl = document.getElementById('total-time');
-    elements.timeline = document.getElementById('timeline');
-    elements.timelineProgress = document.getElementById('timeline-progress');
-    elements.timelineWords = document.getElementById('timeline-words');
-    elements.timelineCursor = document.getElementById('timeline-cursor');
+    elements.tp7Words = document.getElementById('tp7-words');
     elements.settingsBlock = document.getElementById('settingsBlock');
     elements.settingsToggle = document.getElementById('settingsToggle');
     elements.providerSelect = document.getElementById('provider');
