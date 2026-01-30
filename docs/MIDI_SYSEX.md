@@ -63,6 +63,22 @@ All writes to TE Custom require a 1-byte prefix:
 | DATA_FIRST | 0x02 |
 | DATA_CONT | 0x03 |
 
+### BLE MIDI Framing
+
+SysEx must be wrapped with BLE MIDI timestamps:
+
+```
+[0x01] [ts_high] [ts_low] [sysex without F7...] [ts_mid] [0xF7]
+```
+
+| Field | Format |
+|-------|--------|
+| ts_high | ((ts >> 7) & 0x3F) \| 0x80 |
+| ts_low | (ts & 0x7F) \| 0x80 |
+| ts_mid | (ts & 0x7E) \| 0x80 |
+
+ts = Date.now() & 0x1FFF (13-bit timestamp)
+
 ---
 
 ## MIDI 7-bit Encoding
@@ -203,6 +219,42 @@ Set playback position. Uses Format 2 (inline MSB).
 
 ---
 
+## PLAYBACK_STATE (0x4E)
+
+Playback status event.
+
+### Payload
+
+| Offset | Size | Type | Field |
+|--------|------|------|-------|
+| 0 | 1 | uint8 | state (0=stopped, 1=playing) |
+
+---
+
+## SESSION_ACTIVE (0x42)
+
+Session status response.
+
+### Payload
+
+| Offset | Size | Type | Field |
+|--------|------|------|-------|
+| 0 | 1 | uint8 | state (0=inactive, 1=active) |
+
+---
+
+## RECORDING_STATE (0x4F)
+
+Recording status event.
+
+### Payload
+
+| Offset | Size | Type | Field |
+|--------|------|------|-------|
+| 0 | 1 | uint8 | state (0=not recording, 1=recording) |
+
+---
+
 ## Audio Transfer Protocol
 
 ### Sequence
@@ -240,9 +292,28 @@ Paths use null-byte (0x00) separators. Extract from TRACK_EVENT response.
 - Channels: Mono per track
 - Compression: ~4:1
 
+### ADPCM Decoding
+
+Standard IMA/DVI ADPCM with:
+- 4-bit nibbles (low nibble first)
+- 89-entry step table
+- 16-entry index table: [-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8]
+
+Initial state: predictor=0, index=0
+
 ---
 
-## GREETING Response
+## GREETING (0x01)
+
+Device ping/keepalive. NOT wrapped in 0x7F.
+
+### Command Format
+
+```
+F0 00 20 76 19 40 60 [req_lo] 01 [req_hi] F7
+```
+
+### Response
 
 Semicolon-delimited key:value pairs:
 
