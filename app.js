@@ -8,7 +8,7 @@
 const TE_CUSTOM_SERVICE = 'cc12911c-ce96-4100-9db2-35b1b534d5cf';
 const TE_CHARACTERISTIC = '36a339c2-991a-486a-acfe-c840b39ae499';
 
-// TP-7 Commands
+// TP-7 Protocol Commands
 const CMD = {
     START_SESSION: 0x40,
     STOP_SESSION: 0x41,
@@ -23,13 +23,49 @@ const CMD = {
     STOP_PLAYBACK: 0x51
 };
 
+// BLE MIDI Packet Types
+const PKT = {
+    MIDI: 0x01,
+    DATA_FIRST: 0x02,
+    DATA_CONT: 0x03
+};
+
+// SysEx Framing
+const SYSEX = {
+    START: 0xF0,
+    END: 0xF7,
+    // Teenage Engineering Manufacturer ID
+    MFG_1: 0x00,
+    MFG_2: 0x20,
+    MFG_3: 0x76,
+    // TP-7 Device
+    DEVICE: 0x19,
+    PROTO_1: 0x40,
+    PROTO_2: 0x60,
+    MAX_7BIT: 0x7F
+};
+
+// MIDI bit masks
+const MIDI = {
+    HIGH_BIT: 0x80,      // Bit 7 set - indicates status/timestamp byte
+    DATA_MASK: 0x7F,     // 7-bit data mask
+    BYTE_MASK: 0xFF      // Full byte mask
+};
+
+// BLE MIDI timestamp masks
+const BLE_TS = {
+    MASK_13BIT: 0x1FFF,  // 13-bit timestamp mask
+    MASK_6BIT: 0x3F,     // High 6 bits
+    MASK_7BIT_EVEN: 0x7E // Low 7 bits (even)
+};
+
 // ADPCM decoding tables
 const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 const STEP_TABLE = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
 
 // MIDI 7-bit unpacking (standard SysEx encoding)
 // Every 8 bytes: [MSB indicator] + [7 data bytes]
-// MSB bit N indicates data byte N needs +0x80 to restore bit 7
+// MSB bit N indicates data byte N needs high bit restored
 function midi7bitUnpack(packed) {
     const unpacked = [];
     let i = 0;
@@ -38,7 +74,7 @@ function midi7bitUnpack(packed) {
         for (let bitPos = 0; bitPos < 7 && i < packed.length; bitPos++) {
             let dataByte = packed[i++];
             if (msb & (1 << bitPos)) {
-                dataByte |= 0x80;
+                dataByte |= MIDI.HIGH_BIT;
             }
             unpacked.push(dataByte);
         }
@@ -63,10 +99,10 @@ function midi7bitPack(bytes) {
         const chunk = [];
         for (let j = 0; j < 7 && (i + j) < bytes.length; j++) {
             const b = bytes[i + j];
-            if (b & 0x80) {
+            if (b & MIDI.HIGH_BIT) {
                 msb |= (1 << j);
             }
-            chunk.push(b & 0x7F);
+            chunk.push(b & MIDI.DATA_MASK);
         }
         result.push(msb, ...chunk);
     }
@@ -75,17 +111,17 @@ function midi7bitPack(bytes) {
 
 // Convert uint32 to LE bytes
 function uint32ToLE(val) {
-    return [val & 0xFF, (val >> 8) & 0xFF, (val >> 16) & 0xFF, (val >> 24) & 0xFF];
+    return [val & MIDI.BYTE_MASK, (val >> 8) & MIDI.BYTE_MASK, (val >> 16) & MIDI.BYTE_MASK, (val >> 24) & MIDI.BYTE_MASK];
 }
 
 // Encode value as 7-bit LE (each byte uses only 7 bits, no MSB indicator byte)
 // Used for SET_POSITION where position is in ticks (500 ticks = 1 second)
 function encode7bitLE(val) {
     return [
-        val & 0x7F,
-        (val >> 7) & 0x7F,
-        (val >> 14) & 0x7F,
-        (val >> 21) & 0x7F
+        val & MIDI.DATA_MASK,
+        (val >> 7) & MIDI.DATA_MASK,
+        (val >> 14) & MIDI.DATA_MASK,
+        (val >> 21) & MIDI.DATA_MASK
     ];
 }
 
@@ -439,37 +475,37 @@ function formatTime(seconds) {
 
 // BLE MIDI framing
 function frame(sysex) {
-    const ts = Date.now() & 0x1FFF;
+    const ts = Date.now() & BLE_TS.MASK_13BIT;
     const packet = new Uint8Array(1 + 2 + (sysex.length - 1) + 1 + 1);
     let idx = 0;
-    packet[idx++] = 0x01;
-    packet[idx++] = ((ts >> 7) & 0x3F) | 0x80;
-    packet[idx++] = (ts & 0x7F) | 0x80;
+    packet[idx++] = PKT.MIDI;
+    packet[idx++] = ((ts >> 7) & BLE_TS.MASK_6BIT) | MIDI.HIGH_BIT;
+    packet[idx++] = (ts & MIDI.DATA_MASK) | MIDI.HIGH_BIT;
     for (let i = 0; i < sysex.length - 1; i++) {
         packet[idx++] = sysex[i];
     }
-    packet[idx++] = (ts & 0x7E) | 0x80;
+    packet[idx++] = (ts & BLE_TS.MASK_7BIT_EVEN) | MIDI.HIGH_BIT;
     packet[idx++] = sysex[sysex.length - 1];
     return packet;
 }
 
 function cmd(cmdByte, rid, args = []) {
     const msg = new Uint8Array(11 + args.length + 1);
-    msg[0] = 0xF0;
-    msg[1] = 0x00;
-    msg[2] = 0x20;
-    msg[3] = 0x76;
-    msg[4] = 0x19;
-    msg[5] = 0x40;
-    msg[6] = 0x60;
-    msg[7] = rid & 0x7F;
-    msg[8] = 0x7F;
-    msg[9] = (rid >> 7) & 0x7F;
+    msg[0] = SYSEX.START;
+    msg[1] = SYSEX.MFG_1;
+    msg[2] = SYSEX.MFG_2;
+    msg[3] = SYSEX.MFG_3;
+    msg[4] = SYSEX.DEVICE;
+    msg[5] = SYSEX.PROTO_1;
+    msg[6] = SYSEX.PROTO_2;
+    msg[7] = rid & SYSEX.MAX_7BIT;
+    msg[8] = SYSEX.MAX_7BIT;
+    msg[9] = (rid >> 7) & SYSEX.MAX_7BIT;
     msg[10] = cmdByte;
     for (let i = 0; i < args.length; i++) {
         msg[11 + i] = args[i];
     }
-    msg[msg.length - 1] = 0xF7;
+    msg[msg.length - 1] = SYSEX.END;
     return msg;
 }
 
@@ -479,13 +515,13 @@ function handleNotification(event) {
     const pktType = data[0];
     const payload = data.slice(1);
 
-    if (pktType === 0x02) { // DATA_FIRST
-        packets.push({ type: 2, payload: payload });
+    if (pktType === PKT.DATA_FIRST) {
+        packets.push({ type: PKT.DATA_FIRST, payload: payload });
         if (packets.length <= 3) {
             log(`DATA_FIRST: ${payload.length}b`);
         }
-    } else if (pktType === 0x03) { // DATA_CONT
-        packets.push({ type: 3, payload: payload });
+    } else if (pktType === PKT.DATA_CONT) {
+        packets.push({ type: PKT.DATA_CONT, payload: payload });
         if (packets.length % 200 === 0) {
             const totalBytes = packets.reduce((sum, p) => sum + p.payload.length, 0);
             const kb = Math.round(totalBytes / 1024);
@@ -497,19 +533,19 @@ function handleNotification(event) {
             transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
             log(`Transfer: ${pctStr}(${kb}KB)`);
         }
-    } else if (pktType === 0x01) { // MIDI event
+    } else if (pktType === PKT.MIDI) {
         // Look for event markers in packet
         for (let i = 3; i < data.length - 5; i++) {
             const evt = data[i];
 
-            // TRACK_EVENT (0x4B) - file info
+            // TRACK_EVENT - file info
             if (evt === CMD.TRACK_EVENT) {
                 // Extract sampleRate/numFrames via MIDI 7-bit unpack
                 const msbPos = i - 1;
-                if (msbPos >= 0 && data[msbPos] < 0x80) {
+                if (msbPos >= 0 && data[msbPos] < MIDI.HIGH_BIT) {
                     const packed = [];
-                    for (let j = msbPos; j < data.length && data[j] !== 0xF7; j++) {
-                        if (data[j] < 0x80) packed.push(data[j]);
+                    for (let j = msbPos; j < data.length && data[j] !== SYSEX.END; j++) {
+                        if (data[j] < MIDI.HIGH_BIT) packed.push(data[j]);
                     }
                     const unpacked = midi7bitUnpack(packed);
                     if (unpacked.length >= 9 && unpacked[0] === CMD.TRACK_EVENT) {
@@ -524,7 +560,7 @@ function handleNotification(event) {
                 // Extract pathBytes raw (for transfer)
                 const cleaned = [];
                 for (let j = i + 1; j < data.length; j++) {
-                    if (data[j] < 0x80 && data[j] !== 0xF7) {
+                    if (data[j] < MIDI.HIGH_BIT && data[j] !== SYSEX.END) {
                         cleaned.push(data[j]);
                     }
                 }
@@ -542,11 +578,11 @@ function handleNotification(event) {
                 break;
             }
 
-            // POSITION_EVENT (0x4D) - playback position (7-bit encoded)
+            // POSITION_EVENT - playback position (7-bit encoded)
             if (evt === CMD.POSITION_EVENT) {
                 const posBytes = [];
                 for (let j = i + 1; j < data.length && posBytes.length < 4; j++) {
-                    if (data[j] < 0x80) posBytes.push(data[j]);
+                    if (data[j] < MIDI.HIGH_BIT) posBytes.push(data[j]);
                 }
 
                 if (posBytes.length >= 4) {
@@ -572,7 +608,7 @@ function handleNotification(event) {
                 break;
             }
 
-            // PLAYBACK_STATE (0x4E)
+            // PLAYBACK_STATE
             if (evt === CMD.PLAYBACK_STATE && i + 1 < data.length) {
                 tp7Playing = (data[i+1] === 1);
                 tp7PlayBtn.textContent = tp7Playing ? '⏸' : '▶';
@@ -668,7 +704,7 @@ function sleep(ms) {
 async function tp7Play() {
     if (!characteristic) return;
     log('TP-7: Play');
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     tp7Playing = true;
     tp7PlayBtn.textContent = '⏸';
 }
@@ -676,7 +712,7 @@ async function tp7Play() {
 async function tp7Pause() {
     if (!characteristic) return;
     log('TP-7: Pause');
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     tp7Playing = false;
     tp7PlayBtn.textContent = '▶';
 }
@@ -684,7 +720,7 @@ async function tp7Pause() {
 async function tp7Stop() {
     if (!characteristic) return;
     log('TP-7: Stop');
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
     tp7Playing = false;
     tp7PlayBtn.textContent = '▶';
 
@@ -701,13 +737,13 @@ async function tp7SeekTo(seconds) {
     // Position is in units where 500 = 1 second (based on receive parsing)
     const pos = Math.floor(seconds * 500);
     const args = [
-        pos & 0x7F,
-        (pos >> 7) & 0x7F,
-        (pos >> 14) & 0x7F,
-        (pos >> 21) & 0x7F
+        pos & MIDI.DATA_MASK,
+        (pos >> 7) & MIDI.DATA_MASK,
+        (pos >> 14) & MIDI.DATA_MASK,
+        (pos >> 21) & MIDI.DATA_MASK
     ];
     log(`Seek: ${formatTime(seconds)} pos=${pos}`);
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.SET_POSITION, Date.now() & 0x7F, args)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, args)));
 
     tp7CurrentPosition = seconds;
     tp7Current.textContent = formatTime(seconds);
@@ -738,7 +774,7 @@ async function transferAudio() {
     await sleep(1000);
 
     log('Requesting audio...');
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, 0x7f, 0x7f, 0x7f, 0x7f])));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT])));
 
     // Wait for transfer
     let lastCount = 0;
@@ -1235,7 +1271,7 @@ async function refreshTrack() {
     transferBtn.disabled = true;
 
     log('Refreshing...');
-    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & 0x7F)));
+    await characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & SYSEX.MAX_7BIT)));
 
     await sleep(2000);
 
