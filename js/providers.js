@@ -1,7 +1,23 @@
 // Provider Management & Encrypted Key Storage
 // ============================================
 
-// Built-in providers (ElevenLabs first = default)
+/**
+ * @typedef {Object} ProviderConfig
+ * @property {string} name - Display name
+ * @property {string|null} info - Description/help text
+ * @property {string} endpoint - API endpoint URL
+ * @property {string} keyHeader - Header name for API key
+ * @property {Object} defaultParams - Default request parameters
+ */
+
+/**
+ * @typedef {Object.<string, ProviderConfig>} Providers
+ */
+
+/**
+ * Built-in providers (ElevenLabs first = default)
+ * @type {Providers}
+ */
 export const BUILTIN_PROVIDERS = {
     elevenlabs: {
         name: 'ElevenLabs Scribe',
@@ -39,7 +55,10 @@ export const BUILTIN_PROVIDERS = {
     }
 };
 
-// Encrypted key storage (AES-GCM, auto key from origin)
+/**
+ * Get crypto key derived from origin for AES-GCM encryption
+ * @returns {Promise<CryptoKey>}
+ */
 async function getCryptoKey() {
     const enc = new TextEncoder();
     const material = await crypto.subtle.importKey('raw', enc.encode(location.origin + ':tp7-keys'), 'PBKDF2', false, ['deriveKey']);
@@ -49,6 +68,11 @@ async function getCryptoKey() {
     );
 }
 
+/**
+ * Encrypt API key using AES-GCM
+ * @param {string} plaintext - API key to encrypt
+ * @returns {Promise<string>} JSON string with IV and encrypted data
+ */
 async function encryptKey(plaintext) {
     const key = await getCryptoKey();
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -56,6 +80,11 @@ async function encryptKey(plaintext) {
     return JSON.stringify({ iv: Array.from(iv), data: Array.from(new Uint8Array(encrypted)) });
 }
 
+/**
+ * Decrypt API key using AES-GCM
+ * @param {string|null} stored - Encrypted JSON string
+ * @returns {Promise<string>} Decrypted API key or empty string
+ */
 async function decryptKey(stored) {
     if (!stored) return '';
     try {
@@ -68,6 +97,11 @@ async function decryptKey(stored) {
     }
 }
 
+/**
+ * Save encrypted API key to localStorage
+ * @param {string} providerId - Provider ID
+ * @param {string} value - API key to save
+ */
 export async function saveApiKey(providerId, value) {
     if (!value) {
         localStorage.removeItem(`${providerId}_api_key_enc`);
@@ -79,6 +113,11 @@ export async function saveApiKey(providerId, value) {
     localStorage.removeItem(`${providerId}_api_key`);
 }
 
+/**
+ * Load and decrypt API key from localStorage
+ * @param {string} providerId - Provider ID
+ * @returns {Promise<string>} Decrypted API key or empty string
+ */
 export async function loadApiKey(providerId) {
     const enc = localStorage.getItem(`${providerId}_api_key_enc`);
     if (enc) return await decryptKey(enc);
@@ -90,12 +129,19 @@ export async function loadApiKey(providerId) {
     return '';
 }
 
-// Provider management
+/**
+ * Load all providers (built-in + custom)
+ * @returns {Providers}
+ */
 export function loadProviders() {
     const custom = JSON.parse(localStorage.getItem('custom_providers') || '{}');
     return { ...BUILTIN_PROVIDERS, ...custom };
 }
 
+/**
+ * Save custom providers to localStorage
+ * @param {Providers} providers - All providers
+ */
 export function saveCustomProviders(providers) {
     const custom = {};
     for (const [id, config] of Object.entries(providers)) {

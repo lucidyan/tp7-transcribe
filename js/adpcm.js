@@ -3,7 +3,17 @@
 
 import { INDEX_TABLE, STEP_TABLE, PKT } from './constants.js';
 
-// Decode ADPCM to PCM samples
+/**
+ * @typedef {Object} Packet
+ * @property {number} type - Packet type (PKT.DATA_FIRST or PKT.DATA_CONT)
+ * @property {Uint8Array} payload - Packet payload data
+ */
+
+/**
+ * Decode ADPCM packets to PCM samples
+ * @param {Packet[]} packets - Array of received data packets
+ * @returns {number[]} Normalized PCM samples (16-bit signed)
+ */
 export function decodeADPCM(packets) {
     const audioData = [];
     for (const pkt of packets) {
@@ -47,12 +57,22 @@ export function decodeADPCM(packets) {
     return normalized;
 }
 
-// Create WAV blob from PCM samples
+/**
+ * Create WAV blob from PCM samples
+ * @param {number[]} samples - PCM samples (16-bit signed)
+ * @param {number} [sampleRate=16000] - Sample rate in Hz
+ * @returns {Blob} WAV audio blob
+ */
 export function createWavBlob(samples, sampleRate = 16000) {
     const dataSize = samples.length * 2;
     const buffer = new ArrayBuffer(44 + dataSize);
     const view = new DataView(buffer);
 
+    /**
+     * Write ASCII string to buffer
+     * @param {number} offset
+     * @param {string} str
+     */
     const writeString = (offset, str) => {
         for (let i = 0; i < str.length; i++) {
             view.setUint8(offset + i, str.charCodeAt(i));

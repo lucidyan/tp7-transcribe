@@ -6,7 +6,22 @@ import { state } from './state.js';
 import { loadApiKey } from './providers.js';
 import { seekTo } from './audio.js';
 
-// Transcribe audio with provider API
+/**
+ * @typedef {import('./providers.js').Providers} Providers
+ */
+
+/**
+ * @typedef {Object} TranscriptionResult
+ * @property {string} text - Full transcription text
+ * @property {Array<{text?: string, word?: string, start: number, end: number}>} [words] - Word-level timestamps
+ */
+
+/**
+ * Transcribe audio using configured provider API
+ * @param {Blob} wavBlob - WAV audio blob
+ * @param {Providers} providers - Provider configurations
+ * @returns {Promise<TranscriptionResult|null>} Transcription result or null on error
+ */
 export async function transcribe(wavBlob, providers) {
     const providerId = elements.providerSelect.value;
     const apiKey = await loadApiKey(providerId);
@@ -79,7 +94,11 @@ export async function transcribe(wavBlob, providers) {
     }
 }
 
-// Display transcription result
+/**
+ * Display transcription result in UI
+ * @param {TranscriptionResult} result - Transcription result
+ * @param {number[]} samples - PCM samples for duration calculation
+ */
 export function displayTranscription(result, samples) {
     state.transcriptionText = result?.text || '';
 
@@ -126,7 +145,9 @@ export function displayTranscription(result, samples) {
     log(`Ready to play: ${formatTime(duration)}`);
 }
 
-// Copy transcription to clipboard
+/**
+ * Copy transcription text to clipboard
+ */
 export function copyTranscription() {
     if (!state.transcriptionText) return;
     navigator.clipboard.writeText(state.transcriptionText).then(() => {
@@ -135,7 +156,9 @@ export function copyTranscription() {
     });
 }
 
-// Download WAV file
+/**
+ * Download audio as WAV file
+ */
 export function downloadWav() {
     if (!state.lastWavBlob) return;
     const url = URL.createObjectURL(state.lastWavBlob);

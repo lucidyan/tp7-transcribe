@@ -8,7 +8,10 @@ import { elements, log, formatTime, setProgress, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
 import { updateButtonStates } from './ble.js';
 
-// Transfer audio from TP-7
+/**
+ * Transfer audio data from TP-7 device
+ * @returns {Promise<number[]>} Decoded PCM samples
+ */
 export async function transferAudio() {
     resetPackets();
     setProgress(0);
@@ -22,7 +25,7 @@ export async function transferAudio() {
     log('Requesting audio...');
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT])));
 
-    // Wait for transfer
+    // Wait for transfer to complete
     let lastCount = 0;
     let stall = 0;
     for (let i = 0; i < 600; i++) {
@@ -45,7 +48,7 @@ export async function transferAudio() {
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.QUIT_FILE_TRANSFER, 4)));
     await sleep(300);
 
-    // Decode ADPCM
+    // Decode ADPCM to PCM
     log('Decoding...');
     const samples = decodeADPCM(state.packets);
     state.tp7FileDuration = samples.length / 16000;
@@ -55,7 +58,9 @@ export async function transferAudio() {
     return samples;
 }
 
-// Transfer button handler
+/**
+ * Handle transfer button click
+ */
 export async function runTransfer() {
     elements.transferBtn.disabled = true;
     elements.transferBtn.textContent = 'Transferring...';

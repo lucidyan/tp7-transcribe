@@ -1,7 +1,54 @@
 // UI Utilities
 // =============
 
-// DOM Elements cache
+/**
+ * @typedef {Object} Elements
+ * @property {HTMLButtonElement} connectBtn
+ * @property {HTMLButtonElement} refreshBtn
+ * @property {HTMLButtonElement} disconnectBtn
+ * @property {HTMLButtonElement} transferBtn
+ * @property {HTMLButtonElement} transcribeBtn
+ * @property {HTMLElement} statusEl
+ * @property {HTMLElement} statusText
+ * @property {HTMLElement} trackSection
+ * @property {HTMLElement} filenameEl
+ * @property {HTMLElement} logEl
+ * @property {HTMLElement} progressFill
+ * @property {HTMLElement} resultSection
+ * @property {HTMLElement} transcriptionEl
+ * @property {HTMLButtonElement} copyBtn
+ * @property {HTMLButtonElement} downloadBtn
+ * @property {HTMLButtonElement} playBtn
+ * @property {HTMLButtonElement} stopBtn
+ * @property {HTMLButtonElement} tp7PlayBtn
+ * @property {HTMLButtonElement} tp7StopBtn
+ * @property {HTMLButtonElement} tp7PrevBtn
+ * @property {HTMLButtonElement} tp7NextBtn
+ * @property {HTMLInputElement} tp7Seek
+ * @property {HTMLElement} tp7Current
+ * @property {HTMLElement} tp7Duration
+ * @property {HTMLElement} currentTimeEl
+ * @property {HTMLElement} totalTimeEl
+ * @property {HTMLElement} timeline
+ * @property {HTMLElement} timelineProgress
+ * @property {HTMLElement} timelineWords
+ * @property {HTMLElement} timelineCursor
+ * @property {HTMLElement} settingsBlock
+ * @property {HTMLElement} settingsToggle
+ * @property {HTMLSelectElement} providerSelect
+ * @property {HTMLElement} providerInfoRow
+ * @property {HTMLElement} providerInfoEl
+ * @property {HTMLInputElement} endpointInput
+ * @property {HTMLInputElement} keyHeaderInput
+ * @property {HTMLInputElement} apiKeyInput
+ * @property {HTMLTextAreaElement} paramsJson
+ * @property {HTMLButtonElement} resetParamsBtn
+ * @property {HTMLButtonElement} addProviderBtn
+ * @property {HTMLButtonElement} deleteProviderBtn
+ * @property {HTMLElement} addProviderModal
+ */
+
+/** @type {Elements} */
 export const elements = {
     connectBtn: null,
     refreshBtn: null,
@@ -48,7 +95,9 @@ export const elements = {
     addProviderModal: null
 };
 
-// Initialize DOM element references
+/**
+ * Initialize DOM element references
+ */
 export function initElements() {
     elements.connectBtn = document.getElementById('connect-btn');
     elements.refreshBtn = document.getElementById('refresh-btn');
@@ -95,7 +144,11 @@ export function initElements() {
     elements.addProviderModal = document.getElementById('addProviderModal');
 }
 
-// Logging
+/**
+ * Log message to the UI log panel
+ * @param {string} msg - Message to log
+ * @param {string} [type=''] - Log type: 'error', 'success', or empty
+ */
 export function log(msg, type = '') {
     const time = new Date().toLocaleTimeString();
     const entry = document.createElement('div');
@@ -107,12 +160,19 @@ export function log(msg, type = '') {
     }
 }
 
-// Progress bar
+/**
+ * Set progress bar percentage
+ * @param {number} pct - Percentage (0-100)
+ */
 export function setProgress(pct) {
     elements.progressFill.style.width = pct + '%';
 }
 
-// Time formatting
+/**
+ * Format seconds as m:ss
+ * @param {number} seconds - Time in seconds
+ * @returns {string} Formatted time string
+ */
 export function formatTime(seconds) {
     if (!seconds || seconds < 0) return '0:00';
     const m = Math.floor(seconds / 60);
@@ -120,7 +180,11 @@ export function formatTime(seconds) {
     return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-// Sleep utility
+/**
+ * Sleep for specified milliseconds
+ * @param {number} ms - Milliseconds to sleep
+ * @returns {Promise<void>}
+ */
 export function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }

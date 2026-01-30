@@ -3,9 +3,13 @@
 
 import { MIDI, SYSEX, BLE_TS, PKT } from './constants.js';
 
-// MIDI 7-bit unpacking (standard SysEx encoding)
-// Every 8 bytes: [MSB indicator] + [7 data bytes]
-// MSB bit N indicates data byte N needs high bit restored
+/**
+ * Unpack MIDI 7-bit encoded data (standard SysEx encoding)
+ * Every 8 bytes: [MSB indicator] + [7 data bytes]
+ * MSB bit N indicates data byte N needs high bit restored
+ * @param {number[]} packed - Packed bytes from SysEx
+ * @returns {number[]} Unpacked bytes with high bits restored
+ */
 export function midi7bitUnpack(packed) {
     const unpacked = [];
     let i = 0;
@@ -22,8 +26,12 @@ export function midi7bitUnpack(packed) {
     return unpacked;
 }
 
-// Pack bytes using MIDI 7-bit encoding (for sending)
-// Every 7 bytes of input becomes 8 bytes: [MSB] + [7 data bytes with bit 7 stripped]
+/**
+ * Pack bytes using MIDI 7-bit encoding (for sending)
+ * Every 7 bytes of input becomes 8 bytes: [MSB] + [7 data bytes with bit 7 stripped]
+ * @param {number[]} bytes - Raw bytes to pack
+ * @returns {number[]} Packed bytes for SysEx transmission
+ */
 export function midi7bitPack(bytes) {
     const result = [];
     for (let i = 0; i < bytes.length; i += 7) {
@@ -41,7 +49,12 @@ export function midi7bitPack(bytes) {
     return result;
 }
 
-// Read little-endian uint32 from byte array
+/**
+ * Read little-endian uint32 from byte array
+ * @param {number[]} bytes - Byte array
+ * @param {number} offset - Start offset
+ * @returns {number} Unsigned 32-bit integer
+ */
 export function readUint32LE(bytes, offset) {
     return (bytes[offset] |
             (bytes[offset + 1] << 8) |
@@ -49,13 +62,21 @@ export function readUint32LE(bytes, offset) {
             (bytes[offset + 3] << 24)) >>> 0;
 }
 
-// Convert uint32 to LE bytes
+/**
+ * Convert uint32 to little-endian bytes
+ * @param {number} val - Value to convert
+ * @returns {number[]} 4 bytes in LE order
+ */
 export function uint32ToLE(val) {
     return [val & MIDI.BYTE_MASK, (val >> 8) & MIDI.BYTE_MASK, (val >> 16) & MIDI.BYTE_MASK, (val >> 24) & MIDI.BYTE_MASK];
 }
 
-// Encode value as 7-bit LE (each byte uses only 7 bits, no MSB indicator byte)
-// Used for SET_POSITION where position is in ticks (500 ticks = 1 second)
+/**
+ * Encode value as 7-bit LE (each byte uses only 7 bits, no MSB indicator)
+ * Used for SET_POSITION where position is in ticks (500 ticks = 1 second)
+ * @param {number} val - Value to encode
+ * @returns {number[]} 4 bytes with 7-bit encoding
+ */
 export function encode7bitLE(val) {
     return [
         val & MIDI.DATA_MASK,
@@ -65,7 +86,11 @@ export function encode7bitLE(val) {
     ];
 }
 
-// BLE MIDI framing - wraps SysEx in BLE MIDI packet
+/**
+ * Wrap SysEx message in BLE MIDI packet frame
+ * @param {Uint8Array} sysex - SysEx message to wrap
+ * @returns {Uint8Array} BLE MIDI packet
+ */
 export function frame(sysex) {
     const ts = Date.now() & BLE_TS.MASK_13BIT;
     const packet = new Uint8Array(1 + 2 + (sysex.length - 1) + 1 + 1);
@@ -81,7 +106,13 @@ export function frame(sysex) {
     return packet;
 }
 
-// Build TP-7 command SysEx message
+/**
+ * Build TP-7 command SysEx message
+ * @param {number} cmdByte - Command byte from CMD enum
+ * @param {number} rid - Request ID
+ * @param {number[]} [args=[]] - Optional command arguments
+ * @returns {Uint8Array} Complete SysEx message
+ */
 export function cmd(cmdByte, rid, args = []) {
     const msg = new Uint8Array(11 + args.length + 1);
     msg[0] = SYSEX.START;

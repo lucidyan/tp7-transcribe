@@ -6,7 +6,10 @@ import { midi7bitUnpack, readUint32LE, frame, cmd } from './midi.js';
 import { elements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
 
-// Notification handler - processes incoming BLE packets
+/**
+ * Handle incoming BLE notification
+ * @param {Event} event - BLE characteristic value changed event
+ */
 export function handleNotification(event) {
     const data = new Uint8Array(event.target.value.buffer);
     const pktType = data[0];
@@ -108,7 +111,9 @@ export function handleNotification(event) {
     }
 }
 
-// Connect to TP-7
+/**
+ * Connect to TP-7 device via BLE
+ */
 export async function connect() {
     try {
         log('Scanning for TP-7...');
@@ -151,6 +156,9 @@ export async function connect() {
     }
 }
 
+/**
+ * Handle BLE disconnection
+ */
 export function onDisconnected() {
     log('Disconnected');
     elements.statusEl.classList.remove('connected');
@@ -165,6 +173,9 @@ export function onDisconnected() {
     elements.tp7PlayBtn.textContent = '▶';
 }
 
+/**
+ * Update transfer/transcribe button states
+ */
 export function updateButtonStates() {
     const canTransfer = state.pathBytes && state.currentFilename !== state.transferredFilename;
     elements.transferBtn.disabled = !canTransfer;
@@ -177,13 +188,18 @@ export function updateButtonStates() {
     }
 }
 
+/**
+ * Disconnect from TP-7 device
+ */
 export function disconnect() {
     if (state.bleDevice && state.bleDevice.gatt.connected) {
         state.bleDevice.gatt.disconnect();
     }
 }
 
-// TP-7 Playback Control
+/**
+ * Start playback on TP-7
+ */
 export async function tp7Play() {
     if (!state.characteristic) return;
     log('TP-7: Play');
@@ -192,6 +208,9 @@ export async function tp7Play() {
     elements.tp7PlayBtn.textContent = '⏸';
 }
 
+/**
+ * Pause playback on TP-7
+ */
 export async function tp7Pause() {
     if (!state.characteristic) return;
     log('TP-7: Pause');
@@ -200,6 +219,9 @@ export async function tp7Pause() {
     elements.tp7PlayBtn.textContent = '▶';
 }
 
+/**
+ * Stop playback and reset position on TP-7
+ */
 export async function tp7Stop() {
     if (!state.characteristic) return;
     log('TP-7: Stop');
@@ -214,6 +236,10 @@ export async function tp7Stop() {
     elements.tp7Seek.value = 0;
 }
 
+/**
+ * Seek to position on TP-7
+ * @param {number} seconds - Position in seconds
+ */
 export async function tp7SeekTo(seconds) {
     if (!state.characteristic) return;
     const pos = Math.floor(seconds * 500);
@@ -233,7 +259,9 @@ export async function tp7SeekTo(seconds) {
     }
 }
 
-// Refresh track info
+/**
+ * Refresh track info from TP-7
+ */
 export async function refreshTrack() {
     if (!state.characteristic) return;
 

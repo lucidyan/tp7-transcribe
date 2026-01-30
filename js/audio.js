@@ -4,7 +4,9 @@
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 
-// Play audio
+/**
+ * Start or toggle audio playback
+ */
 export async function play() {
     if (!state.lastWavBlob && !state.pendingSamples) return;
 
@@ -96,6 +98,9 @@ export async function play() {
     }
 }
 
+/**
+ * Pause audio playback
+ */
 export function pause() {
     if (!state.isPlaying) return;
 
@@ -111,6 +116,9 @@ export function pause() {
     elements.playBtn.textContent = '▶';
 }
 
+/**
+ * Stop audio playback and reset position
+ */
 export function stop() {
     if (state.audioElement) {
         state.audioElement.pause();
@@ -127,6 +135,10 @@ export function stop() {
     elements.timelineCursor.style.left = '0%';
 }
 
+/**
+ * Seek to specific time
+ * @param {number} time - Time in seconds
+ */
 export function seekTo(time) {
     const wasPlaying = state.isPlaying;
 
@@ -147,6 +159,9 @@ export function seekTo(time) {
     if (wasPlaying && !state.isPlaying) play();
 }
 
+/**
+ * Update playback UI (called via requestAnimationFrame)
+ */
 function updatePlayback() {
     if (!state.isPlaying || !state.audioBuffer) return;
 
@@ -164,6 +179,10 @@ function updatePlayback() {
     }
 }
 
+/**
+ * Highlight word at current playback time
+ * @param {number} time - Current time in seconds
+ */
 export function highlightWord(time) {
     document.querySelectorAll('.timeline-word.active, .word.active').forEach(el => {
         el.classList.remove('active');
@@ -184,7 +203,10 @@ export function highlightWord(time) {
     }
 }
 
-// Timeline click/touch handler
+/**
+ * Handle timeline click/touch for seeking
+ * @param {MouseEvent|TouchEvent} e - Click or touch event
+ */
 export function handleTimelineSeek(e) {
     if (!state.audioBuffer) return;
     e.preventDefault();
