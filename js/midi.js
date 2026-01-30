@@ -135,6 +135,35 @@ export function cmd(cmdByte, rid, args = []) {
 }
 
 /**
+ * Build TP-7 SysEx command with MSB indicator for 7-bit encoding
+ * Used for commands with args that may have bytes >= 128
+ * @param {number} cmdByte - Command byte
+ * @param {number} rid - Request ID
+ * @param {number} msb - MSB indicator byte (bit1=arg0, bit2=arg1, etc)
+ * @param {Array} args - Command arguments (with MSB already stripped)
+ * @returns {Uint8Array} Complete SysEx message
+ */
+export function cmdWithMsb(cmdByte, rid, msb, args = []) {
+    const msg = new Uint8Array(11 + args.length + 1);
+    msg[0] = SYSEX.START;
+    msg[1] = SYSEX.MFG_1;
+    msg[2] = SYSEX.MFG_2;
+    msg[3] = SYSEX.MFG_3;
+    msg[4] = SYSEX.DEVICE;
+    msg[5] = SYSEX.PROTO_1;
+    msg[6] = SYSEX.PROTO_2;
+    msg[7] = rid & SYSEX.MAX_7BIT;
+    msg[8] = TE_CMD.PRODUCT_SPECIFIC;  // 0x7F - product specific wrapper
+    msg[9] = msb & SYSEX.MAX_7BIT;     // MSB indicator byte
+    msg[10] = cmdByte;
+    for (let i = 0; i < args.length; i++) {
+        msg[11 + i] = args[i];
+    }
+    msg[msg.length - 1] = SYSEX.END;
+    return msg;
+}
+
+/**
  * Build TP-7 GREETING SysEx message
  * This is a top-level TE command (not product-specific)
  * Used as keepalive ping to maintain session

@@ -2,7 +2,7 @@
 // ======================================
 
 import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI, TE_CMD } from './constants.js';
-import { midi7bitUnpack, readUint32LE, frame, cmd, greeting } from './midi.js';
+import { midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting } from './midi.js';
 import { elements, log, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
 
@@ -34,11 +34,15 @@ export function handleNotification(event) {
             log(`Transfer: ${pctStr}(${kb}KB)`);
         }
     } else if (pktType === PKT.MIDI) {
+        // DEBUG: log raw MIDI packet
+        console.log('MIDI raw:', Array.from(data).map(b => b.toString(16).padStart(2,'0')).join(' '));
+
         for (let i = 3; i < data.length - 5; i++) {
             const evt = data[i];
 
             // TRACK_EVENT - file info
-            if (evt === CMD.TRACK_EVENT) {
+            // Verify this is actual command by checking 0x7F wrapper at i-2
+            if (evt === CMD.TRACK_EVENT && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
                 const msbPos = i - 1;
                 if (msbPos >= 0 && data[msbPos] < MIDI.HIGH_BIT) {
                     const packed = [];
@@ -76,14 +80,26 @@ export function handleNotification(event) {
             }
 
             // POSITION_EVENT - playback position
-            if (evt === CMD.POSITION_EVENT) {
+            // Format: 7F [MSB] 4D [b0] [b1] [b2] [b3] - LE32 milliseconds with MSB unpacking
+            if (evt === CMD.POSITION_EVENT && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
+                const msb = data[i-1]; // MSB indicator byte
+                // Collect 4 bytes after CMD.POSITION_EVENT (0x4D)
                 const posBytes = [];
-                for (let j = i + 1; j < data.length && posBytes.length < 4; j++) {
-                    if (data[j] < MIDI.HIGH_BIT) posBytes.push(data[j]);
+                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+                    if (data[j] < MIDI.HIGH_BIT) {
+                        posBytes.push(data[j]);
+                        if (posBytes.length >= 4) break;
+                    }
                 }
                 if (posBytes.length >= 4) {
-                    const raw = posBytes[0] | (posBytes[1] << 7) | (posBytes[2] << 14) | (posBytes[3] << 21);
-                    const seconds = raw / 500;
+                    // Apply MSB: bit1->b0, bit2->b1, bit3->b2, bit4->b3
+                    const b0 = posBytes[0] | ((msb & 0x02) ? 0x80 : 0);
+                    const b1 = posBytes[1] | ((msb & 0x04) ? 0x80 : 0);
+                    const b2 = posBytes[2] | ((msb & 0x08) ? 0x80 : 0);
+                    const b3 = posBytes[3] | ((msb & 0x10) ? 0x80 : 0);
+                    // LE32 decode: little-endian milliseconds
+                    const ms = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+                    const seconds = ms / 1000;
                     if (Math.abs(seconds - state.tp7CurrentPosition) > 0.2) {
                         state.tp7CurrentPosition = seconds;
                         if (state.tp7FileDuration <= 0 && seconds > 1) {
@@ -102,7 +118,7 @@ export function handleNotification(event) {
             }
 
             // PLAYBACK_STATE
-            if (evt === CMD.PLAYBACK_STATE && i + 1 < data.length) {
+            if (evt === CMD.PLAYBACK_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC && i + 1 < data.length) {
                 state.tp7Playing = (data[i+1] === 1);
                 elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
                 log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
@@ -296,15 +312,22 @@ export async function tp7Stop() {
  */
 export async function tp7SeekTo(seconds) {
     if (!state.characteristic) return;
-    const pos = Math.floor(seconds * 500);
-    const args = [
-        pos & MIDI.DATA_MASK,
-        (pos >> 7) & MIDI.DATA_MASK,
-        (pos >> 14) & MIDI.DATA_MASK,
-        (pos >> 21) & MIDI.DATA_MASK
-    ];
-    log(`Seek: ${formatTime(seconds)} pos=${pos}`);
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, args)));
+    // Device expects LE32 milliseconds with MSB packing
+    const ms = Math.floor(seconds * 1000);
+    const b0 = ms & 0xFF;
+    const b1 = (ms >> 8) & 0xFF;
+    const b2 = (ms >> 16) & 0xFF;
+    const b3 = (ms >> 24) & 0xFF;
+    // Calculate MSB indicator: bit1=b0, bit2=b1, bit3=b2, bit4=b3
+    let msb = 0;
+    if (b0 >= 0x80) msb |= 0x02;
+    if (b1 >= 0x80) msb |= 0x04;
+    if (b2 >= 0x80) msb |= 0x08;
+    if (b3 >= 0x80) msb |= 0x10;
+    // Strip MSB from bytes for SysEx transmission
+    const args = [b0 & 0x7F, b1 & 0x7F, b2 & 0x7F, b3 & 0x7F];
+    log(`Seek: ${formatTime(seconds)}`);
+    await state.characteristic.writeValueWithoutResponse(frame(cmdWithMsb(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, msb, args)));
 
     state.tp7CurrentPosition = seconds;
     elements.tp7Current.textContent = formatTime(seconds);
