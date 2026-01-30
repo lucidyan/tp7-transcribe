@@ -87,16 +87,20 @@ elements.endpointInput.addEventListener('change', saveProviderSettings);
 elements.keyHeaderInput.addEventListener('change', saveProviderSettings);
 elements.paramsJson.addEventListener('change', saveProviderSettings);
 
-elements.resetParamsBtn.addEventListener('click', () => {
-    const id = elements.providerSelect.value;
-    // Use BUILTIN_PROVIDERS directly to ensure latest defaults
-    const config = BUILTIN_PROVIDERS[id] || providers[id];
-    if (config) {
-        elements.paramsJson.value = JSON.stringify(config.defaultParams, null, 2);
-        localStorage.removeItem(`${id}_params`); // Clear saved params
-        log(`Reset params for ${config.name}`, 'success');
-    }
-});
+if (elements.resetParamsBtn) {
+    elements.resetParamsBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const id = elements.providerSelect.value;
+        const config = BUILTIN_PROVIDERS[id] || providers[id];
+        if (config) {
+            elements.paramsJson.value = JSON.stringify(config.defaultParams, null, 2);
+            localStorage.removeItem(`${id}_params`);
+            log(`Reset: ${config.name}`, 'success');
+        }
+    });
+} else {
+    console.error('resetParamsBtn not found!');
+}
 
 // Add provider modal
 elements.addProviderBtn.addEventListener('click', () => {

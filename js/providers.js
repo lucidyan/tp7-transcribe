@@ -21,12 +21,12 @@
 export const BUILTIN_PROVIDERS = {
     elevenlabs: {
         name: 'ElevenLabs Scribe',
-        info: 'High-quality multilingual ASR. Models: scribe_v1, scribe_v2. Word timestamps, audio events. ~$0.40/hr.',
+        info: 'Best quality & punctuation. Detects audio events (laughter, music). 90+ languages. Docs: https://elevenlabs.io/docs/api-reference/speech-to-text/convert',
         endpoint: 'https://api.elevenlabs.io/v1/speech-to-text',
         keyHeader: 'xi-api-key',
         defaultParams: {
             model_id: 'scribe_v2',
-            timestamps_granularity: 'word',
+            timestamps_granularity: 'segment',
             tag_audio_events: true,
             num_speakers: 1,
             temperature: 0
@@ -34,18 +34,18 @@ export const BUILTIN_PROVIDERS = {
     },
     openai: {
         name: 'OpenAI Whisper',
-        info: 'Models: whisper-1, gpt-4o-transcribe. Key format: Bearer sk-xxx. Max 25MB.',
+        info: 'Good quality, fast. 57 languages. Max 25MB. Docs: https://platform.openai.com/docs/api-reference/audio/createTranscription',
         endpoint: 'https://api.openai.com/v1/audio/transcriptions',
         keyHeader: 'Authorization',
         defaultParams: {
             model: 'whisper-1',
             response_format: 'verbose_json',
-            timestamp_granularities: ['word']
+            timestamp_granularities: ['segment']
         }
     },
     groq: {
         name: 'Groq Whisper',
-        info: 'Fastest inference. Models: whisper-large-v3-turbo. Free tier. Key: Bearer gsk_xxx',
+        info: 'Fastest inference, FREE tier. 57 languages. Docs: https://console.groq.com/docs/speech-text',
         endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
         keyHeader: 'Authorization',
         defaultParams: {

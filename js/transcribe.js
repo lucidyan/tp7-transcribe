@@ -63,14 +63,14 @@ export async function transcribe(wavBlob, providers) {
         }
     }
 
-    try {
-        const headers = {};
-        if (keyHeader === 'Authorization') {
-            headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
-        } else {
-            headers[keyHeader] = apiKey;
-        }
+    const headers = {};
+    if (keyHeader === 'Authorization') {
+        headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+    } else {
+        headers[keyHeader] = apiKey;
+    }
 
+    try {
         const response = await fetch(endpoint, {
             method: 'POST',
             headers,
@@ -79,29 +79,20 @@ export async function transcribe(wavBlob, providers) {
 
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
-            log(`HTTP ${response.status}`, 'error');
-            log(`Error: ${errText}`, 'error');
-            console.error('FULL API ERROR:', errText);
-            throw new Error(`HTTP ${response.status}`);
+            log(`HTTP ${response.status}: ${errText.slice(0, 100)}`, 'error');
+            return null;
         }
 
         const result = await response.json();
-        log('Transcription complete', 'success');
-        console.log('FULL API RESPONSE:', JSON.stringify(result, null, 2));
-        log(`Words in response: ${result.words?.length || 0}`);
+        log(`Done: ${result.segments?.length || 0} segments, ${result.words?.length || 0} words`, 'success');
+        console.log('FULL RESPONSE:', JSON.stringify(result, null, 2));
         return result;
 
     } catch (err) {
-        log(`ERROR: ${err.name}`, 'error');
-        log(`Message: ${err.message}`, 'error');
-        log(`Endpoint: ${endpoint}`, 'error');
-        log(`Provider: ${providerId}`, 'error');
-        if (err.stack) {
-            log(`Stack: ${err.stack.split('\n')[1]?.trim() || 'N/A'}`, 'error');
+        log(`${err.name}: ${err.message}`, 'error');
+        if (err.message === 'Failed to fetch' || err.message === 'Load failed') {
+            log('Network error - check internet/VPN', 'error');
         }
-        console.error('Full error:', err);
-        console.error('Endpoint:', endpoint);
-        console.error('Provider:', providerId);
         return null;
     }
 }
@@ -119,12 +110,32 @@ export function displayTranscription(result, samples) {
         return;
     }
 
-    state.words = result.words || [];
+    // Prefer segments (have punctuation), fall back to words
+    const segments = result.segments || [];
+    const words = result.words || [];
+
+    // Use segments for display (includes punctuation), words for timeline density
+    state.words = segments.length > 0 ? segments : words;
     const duration = samples.length / 16000;
 
     elements.transcriptionEl.innerHTML = '';
-    if (state.words.length > 0) {
-        state.words.forEach((word, i) => {
+    if (segments.length > 0) {
+        // Display segments with punctuation
+        segments.forEach((seg, i) => {
+            const span = document.createElement('span');
+            span.className = 'word segment';
+            span.textContent = (seg.text || '').trim() + ' ';
+            span.dataset.index = i;
+            span.dataset.start = seg.start;
+            span.addEventListener('click', () => {
+                if (onWordSeek) onWordSeek(seg.start);
+            });
+            elements.transcriptionEl.appendChild(span);
+        });
+        log(`Transcription: ${segments.length} segments`);
+    } else if (words.length > 0) {
+        // Fall back to words
+        words.forEach((word, i) => {
             const span = document.createElement('span');
             span.className = 'word';
             const wordText = word.text || word.word || '';
@@ -136,18 +147,21 @@ export function displayTranscription(result, samples) {
             });
             elements.transcriptionEl.appendChild(span);
         });
+        log(`Transcription: ${words.length} words`);
     } else {
         elements.transcriptionEl.textContent = state.transcriptionText;
+        log(`Transcription: plain text`);
     }
 
-    // Render word density on TP-7 timeline
-    if (elements.tp7Words) {
+    // Render density on TP-7 timeline (use words if available, else segments)
+    const timelineItems = words.length > 0 ? words : segments;
+    if (elements.tp7Words && timelineItems.length > 0) {
         elements.tp7Words.innerHTML = '';
-        state.words.forEach((word, i) => {
+        timelineItems.forEach((item) => {
             const marker = document.createElement('div');
             marker.className = 'tp7-word';
-            marker.style.left = (word.start / duration * 100) + '%';
-            marker.style.width = Math.max(0.5, (word.end - word.start) / duration * 100) + '%';
+            marker.style.left = (item.start / duration * 100) + '%';
+            marker.style.width = Math.max(0.5, ((item.end - item.start) / duration * 100)) + '%';
             elements.tp7Words.appendChild(marker);
         });
     }
@@ -156,7 +170,6 @@ export function displayTranscription(result, samples) {
     state.audioBuffer = null;
 
     elements.resultSection.classList.remove('hidden');
-    log(`Transcription: ${state.words.length} words`);
 }
 
 /**
