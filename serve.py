@@ -11,10 +11,10 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
     """Injects build timestamp into app.js for local dev."""
 
     def do_GET(self):
-        if self.path == '/app.js':
+        if self.path == '/js/main.js':
             # Inject build time
             try:
-                with open('app.js', 'r') as f:
+                with open('js/main.js', 'r') as f:
                     content = f.read()
 
                 now = datetime.now()

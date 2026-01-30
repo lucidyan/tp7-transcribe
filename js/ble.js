@@ -1,0 +1,262 @@
+// BLE Connection and TP-7 Communication
+// ======================================
+
+import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI } from './constants.js';
+import { midi7bitUnpack, readUint32LE, frame, cmd } from './midi.js';
+import { elements, log, formatTime, sleep } from './ui.js';
+import { state } from './state.js';
+
+// Notification handler - processes incoming BLE packets
+export function handleNotification(event) {
+    const data = new Uint8Array(event.target.value.buffer);
+    const pktType = data[0];
+    const payload = data.slice(1);
+
+    if (pktType === PKT.DATA_FIRST) {
+        state.packets.push({ type: PKT.DATA_FIRST, payload: payload });
+        if (state.packets.length <= 3) {
+            log(`DATA_FIRST: ${payload.length}b`);
+        }
+    } else if (pktType === PKT.DATA_CONT) {
+        state.packets.push({ type: PKT.DATA_CONT, payload: payload });
+        if (state.packets.length % 200 === 0) {
+            const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
+            const kb = Math.round(totalBytes / 1024);
+            const dots = '.'.repeat((Math.floor(state.packets.length / 200) % 3) + 1);
+            const estTotal = state.tp7FileDuration > 0 ? Math.round(state.tp7FileDuration * 8000) : 0;
+            const pct = estTotal > 0 ? Math.min(99, Math.round(totalBytes / estTotal * 100)) : 0;
+            const pctStr = pct > 0 ? `${pct}% ` : '';
+            elements.transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
+            log(`Transfer: ${pctStr}(${kb}KB)`);
+        }
+    } else if (pktType === PKT.MIDI) {
+        for (let i = 3; i < data.length - 5; i++) {
+            const evt = data[i];
+
+            // TRACK_EVENT - file info
+            if (evt === CMD.TRACK_EVENT) {
+                const msbPos = i - 1;
+                if (msbPos >= 0 && data[msbPos] < MIDI.HIGH_BIT) {
+                    const packed = [];
+                    for (let j = msbPos; j < data.length && data[j] !== SYSEX.END; j++) {
+                        if (data[j] < MIDI.HIGH_BIT) packed.push(data[j]);
+                    }
+                    const unpacked = midi7bitUnpack(packed);
+                    if (unpacked.length >= 9 && unpacked[0] === CMD.TRACK_EVENT) {
+                        state.tp7SampleRate = readUint32LE(unpacked, 1);
+                        state.tp7NumFrames = readUint32LE(unpacked, 5);
+                        state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
+                        if (state.tp7FileDuration > 0) {
+                            elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
+                        }
+                    }
+                }
+                const cleaned = [];
+                for (let j = i + 1; j < data.length; j++) {
+                    if (data[j] < MIDI.HIGH_BIT && data[j] !== SYSEX.END) {
+                        cleaned.push(data[j]);
+                    }
+                }
+                const str = new TextDecoder().decode(new Uint8Array(cleaned));
+                const idx = str.indexOf('recor');
+                if (idx >= 0) {
+                    state.pathBytes = cleaned.slice(idx);
+                    const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
+                    state.currentFilename = cleanName;
+                    log(`File: ${cleanName}`, 'success');
+                    elements.filenameEl.textContent = cleanName;
+                    elements.trackSection.classList.remove('hidden');
+                    updateButtonStates();
+                }
+                break;
+            }
+
+            // POSITION_EVENT - playback position
+            if (evt === CMD.POSITION_EVENT) {
+                const posBytes = [];
+                for (let j = i + 1; j < data.length && posBytes.length < 4; j++) {
+                    if (data[j] < MIDI.HIGH_BIT) posBytes.push(data[j]);
+                }
+                if (posBytes.length >= 4) {
+                    const raw = posBytes[0] | (posBytes[1] << 7) | (posBytes[2] << 14) | (posBytes[3] << 21);
+                    const seconds = raw / 500;
+                    if (Math.abs(seconds - state.tp7CurrentPosition) > 0.2) {
+                        state.tp7CurrentPosition = seconds;
+                        if (state.tp7FileDuration <= 0 && seconds > 1) {
+                            state.tp7FileDuration = seconds + 60;
+                            elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
+                        }
+                        if (!state.sliderDragging) {
+                            elements.tp7Current.textContent = formatTime(seconds);
+                            if (state.tp7FileDuration > 0) {
+                                elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+
+            // PLAYBACK_STATE
+            if (evt === CMD.PLAYBACK_STATE && i + 1 < data.length) {
+                state.tp7Playing = (data[i+1] === 1);
+                elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
+                log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
+                break;
+            }
+        }
+    }
+}
+
+// Connect to TP-7
+export async function connect() {
+    try {
+        log('Scanning for TP-7...');
+        state.bleDevice = await navigator.bluetooth.requestDevice({
+            filters: [{ namePrefix: 'TP-7' }],
+            optionalServices: [TE_CUSTOM_SERVICE]
+        });
+
+        state.bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+        log('Connecting...');
+        const server = await state.bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
+        state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
+
+        await state.characteristic.startNotifications();
+        state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
+
+        log(`Connected to ${state.bleDevice.name}`, 'success');
+        elements.statusEl.classList.add('connected');
+        elements.statusText.textContent = `Connected: ${state.bleDevice.name}`;
+        elements.connectBtn.classList.add('hidden');
+        elements.disconnectBtn.classList.remove('hidden');
+        elements.trackSection.classList.remove('hidden');
+
+        await sleep(500);
+        log('Starting session...');
+        await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, 1)));
+
+        await sleep(2000);
+
+        if (state.pathBytes) {
+            updateButtonStates();
+        } else {
+            log('No file detected. Select a recording on TP-7.', 'error');
+        }
+
+    } catch (err) {
+        log(`Error: ${err.message}`, 'error');
+    }
+}
+
+export function onDisconnected() {
+    log('Disconnected');
+    elements.statusEl.classList.remove('connected');
+    elements.statusText.textContent = 'Disconnected';
+    elements.connectBtn.classList.remove('hidden');
+    elements.disconnectBtn.classList.add('hidden');
+    elements.trackSection.classList.add('hidden');
+    elements.transferBtn.disabled = true;
+    elements.transcribeBtn.disabled = !state.transferredSamples;
+    state.characteristic = null;
+    state.tp7Playing = false;
+    elements.tp7PlayBtn.textContent = '▶';
+}
+
+export function updateButtonStates() {
+    const canTransfer = state.pathBytes && state.currentFilename !== state.transferredFilename;
+    elements.transferBtn.disabled = !canTransfer;
+    elements.transcribeBtn.disabled = !state.transferredSamples;
+
+    if (canTransfer) {
+        elements.transferBtn.textContent = 'Transfer';
+    } else if (state.transferredFilename === state.currentFilename) {
+        elements.transferBtn.textContent = 'Transferred';
+    }
+}
+
+export function disconnect() {
+    if (state.bleDevice && state.bleDevice.gatt.connected) {
+        state.bleDevice.gatt.disconnect();
+    }
+}
+
+// TP-7 Playback Control
+export async function tp7Play() {
+    if (!state.characteristic) return;
+    log('TP-7: Play');
+    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    state.tp7Playing = true;
+    elements.tp7PlayBtn.textContent = '⏸';
+}
+
+export async function tp7Pause() {
+    if (!state.characteristic) return;
+    log('TP-7: Pause');
+    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    state.tp7Playing = false;
+    elements.tp7PlayBtn.textContent = '▶';
+}
+
+export async function tp7Stop() {
+    if (!state.characteristic) return;
+    log('TP-7: Stop');
+    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    state.tp7Playing = false;
+    elements.tp7PlayBtn.textContent = '▶';
+
+    await sleep(100);
+    await tp7SeekTo(0);
+    state.tp7CurrentPosition = 0;
+    elements.tp7Current.textContent = '0:00';
+    elements.tp7Seek.value = 0;
+}
+
+export async function tp7SeekTo(seconds) {
+    if (!state.characteristic) return;
+    const pos = Math.floor(seconds * 500);
+    const args = [
+        pos & MIDI.DATA_MASK,
+        (pos >> 7) & MIDI.DATA_MASK,
+        (pos >> 14) & MIDI.DATA_MASK,
+        (pos >> 21) & MIDI.DATA_MASK
+    ];
+    log(`Seek: ${formatTime(seconds)} pos=${pos}`);
+    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, args)));
+
+    state.tp7CurrentPosition = seconds;
+    elements.tp7Current.textContent = formatTime(seconds);
+    if (state.tp7FileDuration > 0) {
+        elements.tp7Seek.value = (seconds / state.tp7FileDuration) * 100;
+    }
+}
+
+// Refresh track info
+export async function refreshTrack() {
+    if (!state.characteristic) return;
+
+    state.pathBytes = null;
+    state.currentFilename = null;
+    elements.filenameEl.textContent = '-';
+    state.tp7FileDuration = 0;
+    state.tp7NumFrames = 0;
+    state.tp7CurrentPosition = 0;
+    elements.tp7Duration.textContent = '--:--';
+    elements.tp7Current.textContent = '0:00';
+    elements.tp7Seek.value = 0;
+    elements.transferBtn.disabled = true;
+
+    log('Refreshing...');
+    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & SYSEX.MAX_7BIT)));
+
+    await sleep(2000);
+
+    if (state.pathBytes) {
+        updateButtonStates();
+        log('Refreshed', 'success');
+    } else {
+        log('No file detected', 'error');
+    }
+}

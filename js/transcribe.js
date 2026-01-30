@@ -1,0 +1,147 @@
+// Transcription API
+// ==================
+
+import { elements, log, formatTime } from './ui.js';
+import { state } from './state.js';
+import { loadApiKey } from './providers.js';
+import { seekTo } from './audio.js';
+
+// Transcribe audio with provider API
+export async function transcribe(wavBlob, providers) {
+    const providerId = elements.providerSelect.value;
+    const apiKey = await loadApiKey(providerId);
+    if (!apiKey) {
+        log('Enter API key in Settings', 'error');
+        elements.settingsBlock.classList.remove('collapsed');
+        return null;
+    }
+
+    const endpoint = elements.endpointInput.value;
+    const keyHeader = elements.keyHeaderInput.value;
+    let params = {};
+    try { params = JSON.parse(elements.paramsJson.value); } catch {}
+
+    log(`Transcribing via ${providers[providerId].name}...`);
+    log(`Endpoint: ${endpoint}`);
+    log(`API Key: ${apiKey ? apiKey.slice(0,8) + '...' + apiKey.slice(-4) : 'EMPTY'}`);
+
+    if (!endpoint) {
+        log('No endpoint configured', 'error');
+        return null;
+    }
+
+    const formData = new FormData();
+    formData.append('file', wavBlob, 'audio.wav');
+
+    for (const [key, value] of Object.entries(params)) {
+        if (Array.isArray(value)) {
+            value.forEach(v => formData.append(`${key}[]`, v));
+        } else {
+            formData.append(key, value);
+        }
+    }
+
+    try {
+        const headers = {};
+        if (keyHeader === 'Authorization') {
+            headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+        } else {
+            headers[keyHeader] = apiKey;
+        }
+
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: formData
+        });
+
+        if (!response.ok) {
+            const errText = await response.text().catch(() => '');
+            log(`HTTP ${response.status}`, 'error');
+            log(`Error: ${errText}`, 'error');
+            console.error('FULL API ERROR:', errText);
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const result = await response.json();
+        log('Transcription complete', 'success');
+        console.log('FULL API RESPONSE:', JSON.stringify(result, null, 2));
+        log(`Response logged to console (F12)`);
+        return result;
+
+    } catch (err) {
+        log(`Transcribe error: ${err.name}: ${err.message}`, 'error');
+        if (err.name === 'TypeError' && err.message === 'Load failed') {
+            log('Network error - check: 1) Internet connection 2) API endpoint 3) CORS/cert issues', 'error');
+        }
+        console.error('Transcribe error:', err);
+        return null;
+    }
+}
+
+// Display transcription result
+export function displayTranscription(result, samples) {
+    state.transcriptionText = result?.text || '';
+
+    if (!state.transcriptionText) {
+        elements.transcriptionEl.textContent = 'No transcription available';
+        return;
+    }
+
+    state.words = result.words || [];
+    const duration = samples.length / 16000;
+
+    elements.transcriptionEl.innerHTML = '';
+    if (state.words.length > 0) {
+        state.words.forEach((word, i) => {
+            const span = document.createElement('span');
+            span.className = 'word';
+            const wordText = word.text || word.word || '';
+            span.textContent = wordText + ' ';
+            span.dataset.index = i;
+            span.dataset.start = word.start;
+            span.addEventListener('click', () => seekTo(word.start));
+            elements.transcriptionEl.appendChild(span);
+        });
+    } else {
+        elements.transcriptionEl.textContent = state.transcriptionText;
+    }
+
+    elements.timelineWords.innerHTML = '';
+    state.words.forEach((word, i) => {
+        const marker = document.createElement('div');
+        marker.className = 'timeline-word';
+        marker.style.left = (word.start / duration * 100) + '%';
+        marker.style.width = Math.max(2, (word.end - word.start) / duration * 100) + '%';
+        marker.dataset.index = i;
+        elements.timelineWords.appendChild(marker);
+    });
+
+    state.pendingSamples = samples;
+    state.audioBuffer = null;
+    elements.totalTimeEl.textContent = formatTime(duration);
+    elements.currentTimeEl.textContent = '0:00';
+
+    elements.resultSection.classList.remove('hidden');
+    log(`Ready to play: ${formatTime(duration)}`);
+}
+
+// Copy transcription to clipboard
+export function copyTranscription() {
+    if (!state.transcriptionText) return;
+    navigator.clipboard.writeText(state.transcriptionText).then(() => {
+        elements.copyBtn.textContent = 'Copied!';
+        setTimeout(() => { elements.copyBtn.textContent = 'Copy'; }, 2000);
+    });
+}
+
+// Download WAV file
+export function downloadWav() {
+    if (!state.lastWavBlob) return;
+    const url = URL.createObjectURL(state.lastWavBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (state.currentFilename || 'tp7_audio') + '.wav';
+    a.click();
+    URL.revokeObjectURL(url);
+}
