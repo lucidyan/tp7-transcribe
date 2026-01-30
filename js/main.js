@@ -88,10 +88,13 @@ elements.keyHeaderInput.addEventListener('change', saveProviderSettings);
 elements.paramsJson.addEventListener('change', saveProviderSettings);
 
 elements.resetParamsBtn.addEventListener('click', () => {
-    const config = providers[elements.providerSelect.value];
+    const id = elements.providerSelect.value;
+    // Use BUILTIN_PROVIDERS directly to ensure latest defaults
+    const config = BUILTIN_PROVIDERS[id] || providers[id];
     if (config) {
         elements.paramsJson.value = JSON.stringify(config.defaultParams, null, 2);
-        saveProviderSettings();
+        localStorage.removeItem(`${id}_params`); // Clear saved params
+        log(`Reset params for ${config.name}`, 'success');
     }
 });
 
@@ -166,6 +169,9 @@ async function runTranscribe() {
 
     elements.transcribeBtn.disabled = true;
     elements.transcribeBtn.textContent = 'Transcribing...';
+
+    // Yield to let UI update
+    await sleep(0);
 
     try {
         const result = await transcribe(state.lastWavBlob, providers);

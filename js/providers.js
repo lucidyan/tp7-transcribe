@@ -40,7 +40,7 @@ export const BUILTIN_PROVIDERS = {
         defaultParams: {
             model: 'whisper-1',
             response_format: 'verbose_json',
-            timestamp_granularities: 'word'
+            timestamp_granularities: ['word']
         }
     },
     groq: {

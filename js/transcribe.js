@@ -51,7 +51,9 @@ export async function transcribe(wavBlob, providers) {
     }
 
     const formData = new FormData();
-    formData.append('file', wavBlob, 'audio.wav');
+    // Convert Blob to File for iOS compatibility
+    const file = new File([wavBlob], 'audio.wav', { type: 'audio/wav' });
+    formData.append('file', file);
 
     for (const [key, value] of Object.entries(params)) {
         if (Array.isArray(value)) {
@@ -86,15 +88,20 @@ export async function transcribe(wavBlob, providers) {
         const result = await response.json();
         log('Transcription complete', 'success');
         console.log('FULL API RESPONSE:', JSON.stringify(result, null, 2));
-        log(`Response logged to console (F12)`);
+        log(`Words in response: ${result.words?.length || 0}`);
         return result;
 
     } catch (err) {
-        log(`Transcribe error: ${err.name}: ${err.message}`, 'error');
-        if (err.name === 'TypeError' && err.message === 'Load failed') {
-            log('Network error - check: 1) Internet connection 2) API endpoint 3) CORS/cert issues', 'error');
+        log(`ERROR: ${err.name}`, 'error');
+        log(`Message: ${err.message}`, 'error');
+        log(`Endpoint: ${endpoint}`, 'error');
+        log(`Provider: ${providerId}`, 'error');
+        if (err.stack) {
+            log(`Stack: ${err.stack.split('\n')[1]?.trim() || 'N/A'}`, 'error');
         }
-        console.error('Transcribe error:', err);
+        console.error('Full error:', err);
+        console.error('Endpoint:', endpoint);
+        console.error('Provider:', providerId);
         return null;
     }
 }

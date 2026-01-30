@@ -39,7 +39,6 @@ export async function transferAudio() {
 
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
     log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes/1024)}KB`, 'success');
-    elements.statusText.textContent = 'Transfer complete';
 
     // Close file transfer (but keep session open)
     await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.QUIT_FILE_TRANSFER, 4)));
@@ -62,8 +61,8 @@ export async function runTransfer() {
     elements.transferBtn.disabled = true;
     elements.transferBtn.textContent = 'Transferring...';
 
-    // Yield to let UI update
-    await sleep(0);
+    // Force UI repaint
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
     try {
         const samples = await transferAudio();
