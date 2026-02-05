@@ -1,7 +1,7 @@
 // UI Utilities
 // =============
 
-import { CMD, TE_CMD, PKT } from './constants.js';
+import { CMD, TE_CMD, PKT, SYSEX, BLE_MIDI } from './constants.js';
 
 // Reverse lookup: command byte → name
 const CMD_NAMES = {};
@@ -10,6 +10,11 @@ for (const [name, val] of Object.entries(TE_CMD)) CMD_NAMES[val] = name;
 
 const PKT_NAMES = {};
 for (const [name, val] of Object.entries(PKT)) PKT_NAMES[val] = name;
+
+const MAX_LOG_ENTRIES = 100;
+const MAX_DEBUG_LOG_ENTRIES = 500;
+const CMD_RANGE_START = 0x40;   // lowest product-specific command (START_SESSION)
+const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
 
 /**
  * @typedef {Object} Elements
@@ -184,7 +189,7 @@ export function log(msg, type = '') {
     entry.className = 'log-entry' + (type ? ' ' + type : '');
     entry.innerHTML = `<span class="time">${time}</span><span class="msg">${msg}</span>`;
     elements.logEl.insertBefore(entry, elements.logEl.firstChild);
-    while (elements.logEl.children.length > 100) {
+    while (elements.logEl.children.length > MAX_LOG_ENTRIES) {
         elements.logEl.removeChild(elements.logEl.lastChild);
     }
 }
@@ -211,8 +216,8 @@ export function debugLog(dir, bytes, label) {
                 label = pktName;
             } else if (pktName === 'MIDI') {
                 // Find command byte inside MIDI packet
-                for (let i = 3; i < arr.length; i++) {
-                    if (CMD_NAMES[arr[i]] && arr[i] >= 0x40) {
+                for (let i = BLE_MIDI.HEADER_SIZE; i < arr.length; i++) {
+                    if (CMD_NAMES[arr[i]] && arr[i] >= CMD_RANGE_START) {
                         label = CMD_NAMES[arr[i]];
                         break;
                     }
@@ -222,9 +227,9 @@ export function debugLog(dir, bytes, label) {
         }
         // For TX, find command byte in SysEx
         if (dir === 'TX') {
-            for (let i = 8; i < arr.length && i < 12; i++) {
-                if (arr[i] === 0x01) { label = 'GREETING'; break; }
-                if (CMD_NAMES[arr[i]] && arr[i] >= 0x40) { label = CMD_NAMES[arr[i]]; break; }
+            for (let i = SYSEX.CMD_OFFSET; i < arr.length && i < SYSEX.CMD_OFFSET + CMD_SCAN_WINDOW; i++) {
+                if (arr[i] === TE_CMD.GREETING) { label = 'GREETING'; break; }
+                if (CMD_NAMES[arr[i]] && arr[i] >= CMD_RANGE_START) { label = CMD_NAMES[arr[i]]; break; }
             }
             if (!label) label = 'CMD';
         }
@@ -237,8 +242,7 @@ export function debugLog(dir, bytes, label) {
     entry.innerHTML = `<span class="debug-time">${ts}</span><span class="debug-dir ${dirClass}">${arrow} ${dir}</span><span class="debug-label">${label}</span><span class="debug-hex">${hex}</span>`;
     elements.debugLogEl.insertBefore(entry, elements.debugLogEl.firstChild);
 
-    // Keep max 500 entries
-    while (elements.debugLogEl.children.length > 500) {
+    while (elements.debugLogEl.children.length > MAX_DEBUG_LOG_ENTRIES) {
         elements.debugLogEl.removeChild(elements.debugLogEl.lastChild);
     }
 }

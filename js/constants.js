@@ -97,7 +97,15 @@ export const SYSEX = {
     DEVICE: 0x19,
     PROTO_1: 0x40,
     PROTO_2: 0x60,
-    MAX_7BIT: 0x7F
+    MAX_7BIT: 0x7F,
+    /** Offset from F0 to command type byte: F0 MFG(3) DEV PROTO(2) RID = 8 */
+    CMD_OFFSET: 8,
+    /** Minimum valid TE SysEx message: header(8) + cmd(1) + F7(1) */
+    MIN_MSG_SIZE: 10,
+    /** Offset from F0 to device info payload in GREETING response */
+    GREETING_DATA_OFFSET: 11,
+    /** Fixed header size before args in product-specific cmd: F0 MFG(3) DEV PROTO(2) RID 0x7F RID CMD = 11 */
+    CMD_HEADER_SIZE: 11
 };
 
 /**
@@ -111,7 +119,23 @@ export const MIDI = {
     /** 7-bit data mask */
     DATA_MASK: 0x7F,
     /** Full byte mask */
-    BYTE_MASK: 0xFF
+    BYTE_MASK: 0xFF,
+    /** Data bytes per 7-bit encoding group (1 MSB + 7 data = 8 bytes) */
+    GROUP_SIZE: 7
+};
+
+/**
+ * BLE MIDI Packet Layout
+ * @readonly
+ * @enum {number}
+ */
+export const BLE_MIDI = {
+    /** Bytes before SysEx data: pktType(1) + timestamp(2) */
+    HEADER_SIZE: 3,
+    /** Minimum trailing bytes for command scanning */
+    MIN_CMD_TAIL: 5,
+    /** Minimum index for product-specific command: HEADER(3) + 0x7F wrapper(2) */
+    MIN_PRODUCT_CMD_IDX: 5
 };
 
 /**
@@ -126,6 +150,39 @@ export const BLE_TS = {
     MASK_6BIT: 0x3F,
     /** Low 7 bits (even) */
     MASK_7BIT_EVEN: 0x7E
+};
+
+/**
+ * ADPCM Codec Parameters
+ * @readonly
+ * @enum {number}
+ */
+export const ADPCM = {
+    /** 16kHz mono sample rate */
+    SAMPLE_RATE: 16000,
+    /** Bytes per second of encoded ADPCM: 16kHz * 4-bit / 8 */
+    BYTES_PER_SEC: 8000
+};
+
+/**
+ * TRACK_EVENT Payload Layout (unpacked byte offsets)
+ * [0]=CMD [1-4]=sampleRate [5-8]=numFrames [9]=numTracks [10-15]=date
+ * @readonly
+ * @enum {number}
+ */
+export const TRACK_EVT = {
+    /** Minimum payload size for valid metadata */
+    MIN_SIZE: 16,
+    /** uint32 LE: sample rate */
+    SAMPLE_RATE: 1,
+    /** uint32 LE: total frames */
+    NUM_FRAMES: 5,
+    /** Number of tracks in recording */
+    NUM_TRACKS: 9,
+    /** FAT date/time fields: Y M D h m s (6 bytes) */
+    DATE: 10,
+    /** FAT filesystem year offset */
+    FAT_YEAR_OFFSET: 1980
 };
 
 /** ADPCM index adjustment table */

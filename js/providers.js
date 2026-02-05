@@ -55,6 +55,10 @@ export const BUILTIN_PROVIDERS = {
     }
 };
 
+const PBKDF2_ITERATIONS = 100000;
+const AES_KEY_LENGTH = 256;
+const AES_GCM_IV_SIZE = 12;
+
 /**
  * Get crypto key derived from origin for AES-GCM encryption
  * @returns {Promise<CryptoKey>}
@@ -63,8 +67,8 @@ async function getCryptoKey() {
     const enc = new TextEncoder();
     const material = await crypto.subtle.importKey('raw', enc.encode(location.origin + ':tp7-keys'), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey(
-        { name: 'PBKDF2', salt: enc.encode('tp7-salt-v1'), iterations: 100000, hash: 'SHA-256' },
-        material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+        { name: 'PBKDF2', salt: enc.encode('tp7-salt-v1'), iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+        material, { name: 'AES-GCM', length: AES_KEY_LENGTH }, false, ['encrypt', 'decrypt']
     );
 }
 
@@ -75,7 +79,7 @@ async function getCryptoKey() {
  */
 async function encryptKey(plaintext) {
     const key = await getCryptoKey();
-    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_IV_SIZE));
     const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
     return JSON.stringify({ iv: Array.from(iv), data: Array.from(new Uint8Array(encrypted)) });
 }

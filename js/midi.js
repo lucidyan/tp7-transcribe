@@ -1,7 +1,7 @@
 // MIDI Encoding/Decoding Utilities
 // =================================
 
-import { MIDI, SYSEX, BLE_TS, PKT, TE_CMD } from './constants.js';
+import { MIDI, SYSEX, BLE_TS, BLE_MIDI, PKT, TE_CMD } from './constants.js';
 
 /**
  * Unpack MIDI 7-bit encoded data (standard SysEx encoding)
@@ -15,7 +15,7 @@ export function midi7bitUnpack(packed) {
     let i = 0;
     while (i < packed.length) {
         const msb = packed[i++];
-        for (let bitPos = 0; bitPos < 7 && i < packed.length; bitPos++) {
+        for (let bitPos = 0; bitPos < MIDI.GROUP_SIZE && i < packed.length; bitPos++) {
             let dataByte = packed[i++];
             if (msb & (1 << bitPos)) {
                 dataByte |= MIDI.HIGH_BIT;
@@ -34,10 +34,10 @@ export function midi7bitUnpack(packed) {
  */
 export function midi7bitPack(bytes) {
     const result = [];
-    for (let i = 0; i < bytes.length; i += 7) {
+    for (let i = 0; i < bytes.length; i += MIDI.GROUP_SIZE) {
         let msb = 0;
         const chunk = [];
-        for (let j = 0; j < 7 && (i + j) < bytes.length; j++) {
+        for (let j = 0; j < MIDI.GROUP_SIZE && (i + j) < bytes.length; j++) {
             const b = bytes[i + j];
             if (b & MIDI.HIGH_BIT) {
                 msb |= (1 << j);
@@ -85,6 +85,125 @@ export function encode7bitLE(val) {
         (val >> 21) & MIDI.DATA_MASK
     ];
 }
+
+// --- Parsing helpers for incoming MIDI data ---
+
+/**
+ * Check if byte at position is a product-specific command (0x7F wrapper at i-2)
+ * @param {Uint8Array} data - Raw BLE packet
+ * @param {number} i - Index of the command byte
+ * @returns {boolean}
+ */
+export function isProductCmd(data, i) {
+    return i >= BLE_MIDI.MIN_PRODUCT_CMD_IDX && data[i - 2] === TE_CMD.PRODUCT_SPECIFIC;
+}
+
+/**
+ * Check if a byte is valid MIDI data (bit 7 clear, < 0x80)
+ * @param {number} b
+ * @returns {boolean}
+ */
+export function isDataByte(b) {
+    return b < MIDI.HIGH_BIT;
+}
+
+/**
+ * Read the first valid data byte after a command byte
+ * Used for simple status responses (PLAYBACK_STATE, SESSION_ACTIVE, etc.)
+ * @param {Uint8Array} data - Raw packet
+ * @param {number} afterIdx - Index to start searching after
+ * @returns {number|null} First data byte value, or null if not found
+ */
+export function readFirstDataByte(data, afterIdx) {
+    for (let j = afterIdx + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+        if (isDataByte(data[j])) return data[j];
+    }
+    return null;
+}
+
+/**
+ * Collect N valid data bytes after a position in the packet
+ * @param {Uint8Array} data - Raw packet
+ * @param {number} afterIdx - Index to start searching after
+ * @param {number} count - Number of bytes to collect
+ * @returns {number[]} Collected bytes (may be shorter if packet ends)
+ */
+export function collectDataBytes(data, afterIdx, count) {
+    const bytes = [];
+    for (let j = afterIdx + 1; j < data.length && data[j] !== SYSEX.END; j++) {
+        if (isDataByte(data[j])) {
+            bytes.push(data[j]);
+            if (bytes.length >= count) break;
+        }
+    }
+    return bytes;
+}
+
+/**
+ * Decode inline MSB-encoded LE32 milliseconds (Format 2)
+ * Used for POSITION_EVENT and SET_POSITION
+ * @param {number} msb - MSB indicator byte
+ * @param {number[]} bytes - 4 data bytes (with high bits stripped)
+ * @returns {number} Decoded milliseconds
+ */
+export function decodeInlineMsbLE32(msb, bytes) {
+    // MSB bits start at bit 1 (bit 0 reserved): byte N uses bit (N + 1)
+    let value = 0;
+    for (let i = 0; i < 4; i++) {
+        const restored = bytes[i] | ((msb & (1 << (i + 1))) ? MIDI.HIGH_BIT : 0);
+        value |= (restored << (i * 8));
+    }
+    return value;
+}
+
+/**
+ * Encode milliseconds as inline MSB-encoded LE32 (Format 2)
+ * Returns { msb, args } ready for cmdWithMsb()
+ * @param {number} ms - Milliseconds to encode
+ * @returns {{ msb: number, args: number[] }}
+ */
+export function encodeInlineMsbLE32(ms) {
+    // MSB bits start at bit 1 (bit 0 reserved): byte N uses bit (N + 1)
+    let msb = 0;
+    const args = [];
+    for (let i = 0; i < 4; i++) {
+        const b = (ms >> (i * 8)) & MIDI.BYTE_MASK;
+        if (b & MIDI.HIGH_BIT) msb |= (1 << (i + 1));
+        args.push(b & MIDI.DATA_MASK);
+    }
+    return { msb, args };
+}
+
+/**
+ * Extract all valid data bytes from a range, skipping status/SysEx bytes
+ * @param {Uint8Array} data - Raw packet
+ * @param {number} fromIdx - Start index (inclusive)
+ * @param {boolean} [excludeSysexEnd=true] - Also exclude 0xF7
+ * @returns {number[]} Filtered data bytes
+ */
+export function extractDataBytes(data, fromIdx, excludeSysexEnd = true) {
+    const result = [];
+    for (let j = fromIdx; j < data.length; j++) {
+        if (excludeSysexEnd && data[j] === SYSEX.END) break;
+        if (isDataByte(data[j])) result.push(data[j]);
+    }
+    return result;
+}
+
+/**
+ * Check if data matches the SysEx manufacturer header at given offset
+ * @param {Uint8Array} data
+ * @param {number} i - Offset to check
+ * @returns {boolean}
+ */
+export function isSysexHeader(data, i) {
+    return data[i] === SYSEX.START &&
+           data[i + 1] === SYSEX.MFG_1 &&
+           data[i + 2] === SYSEX.MFG_2 &&
+           data[i + 3] === SYSEX.MFG_3;
+}
+
+// --- Request ID ---
 
 /** Request ID counter (14-bit, wraps at 0x3FFF) */
 let _rid = 0;
@@ -154,7 +273,7 @@ export function frame(sysex) {
  * @returns {Uint8Array} Complete SysEx message
  */
 export function cmd(cmdByte, rid, args = []) {
-    const msg = new Uint8Array(11 + args.length + 1);
+    const msg = new Uint8Array(SYSEX.CMD_HEADER_SIZE + args.length + 1);
     msg[0] = SYSEX.START;
     msg[1] = SYSEX.MFG_1;
     msg[2] = SYSEX.MFG_2;
@@ -167,7 +286,7 @@ export function cmd(cmdByte, rid, args = []) {
     msg[9] = (rid >> 7) & SYSEX.MAX_7BIT;
     msg[10] = cmdByte;
     for (let i = 0; i < args.length; i++) {
-        msg[11 + i] = args[i];
+        msg[SYSEX.CMD_HEADER_SIZE + i] = args[i];
     }
     msg[msg.length - 1] = SYSEX.END;
     return msg;
@@ -183,7 +302,7 @@ export function cmd(cmdByte, rid, args = []) {
  * @returns {Uint8Array} Complete SysEx message
  */
 export function cmdWithMsb(cmdByte, rid, msb, args = []) {
-    const msg = new Uint8Array(11 + args.length + 1);
+    const msg = new Uint8Array(SYSEX.CMD_HEADER_SIZE + args.length + 1);
     msg[0] = SYSEX.START;
     msg[1] = SYSEX.MFG_1;
     msg[2] = SYSEX.MFG_2;
@@ -196,7 +315,7 @@ export function cmdWithMsb(cmdByte, rid, msb, args = []) {
     msg[9] = msb & SYSEX.MAX_7BIT;     // MSB indicator byte
     msg[10] = cmdByte;
     for (let i = 0; i < args.length; i++) {
-        msg[11 + i] = args[i];
+        msg[SYSEX.CMD_HEADER_SIZE + i] = args[i];
     }
     msg[msg.length - 1] = SYSEX.END;
     return msg;

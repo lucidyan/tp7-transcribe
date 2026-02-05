@@ -1,8 +1,11 @@
 // Audio Playback
 // ===============
 
+import { ADPCM } from './constants.js';
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
+
+const PCM_INT16_RANGE = 32768; // 2^15, for normalizing int16 samples to -1.0..1.0 float
 
 /**
  * Start or toggle audio playback
@@ -58,7 +61,7 @@ export async function play() {
 
         if (!state.audioBuffer && state.pendingSamples) {
             const nativeSampleRate = state.audioContext.sampleRate;
-            const srcRate = 16000;
+            const srcRate = ADPCM.SAMPLE_RATE;
             const ratio = nativeSampleRate / srcRate;
             const newLength = Math.round(state.pendingSamples.length * ratio);
 
@@ -71,7 +74,7 @@ export async function play() {
                 const idx1 = Math.min(idx0 + 1, state.pendingSamples.length - 1);
                 const frac = srcIdx - idx0;
                 const sample = state.pendingSamples[idx0] * (1 - frac) + state.pendingSamples[idx1] * frac;
-                channelData[i] = sample / 32768;
+                channelData[i] = sample / PCM_INT16_RANGE;
             }
         }
 

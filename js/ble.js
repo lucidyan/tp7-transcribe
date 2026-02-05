@@ -1,10 +1,18 @@
 // BLE Connection and TP-7 Communication
 // ======================================
 
-import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI, TE_CMD } from './constants.js';
-import { midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting, nextRid } from './midi.js';
+import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, TE_CMD, SYSEX, BLE_MIDI, ADPCM, TRACK_EVT } from './constants.js';
+import {
+    midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting, nextRid,
+    isProductCmd, isDataByte, readFirstDataByte, collectDataBytes,
+    decodeInlineMsbLE32, encodeInlineMsbLE32, extractDataBytes, isSysexHeader
+} from './midi.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
+
+const LOG_INITIAL_PACKETS = 3;
+const PROGRESS_LOG_INTERVAL = 200;
+const DURATION_ESTIMATE_PADDING_SEC = 60;
 
 /**
  * Send BLE packet with debug logging
@@ -49,223 +57,197 @@ export function handleNotification(event) {
     }
 
     if (pktType === PKT.DATA_FIRST) {
-        state.packets.push({ type: PKT.DATA_FIRST, payload: payload });
-        if (state.packets.length <= 3) {
-            log(`DATA_FIRST: ${payload.length}b`);
-        }
+        state.packets.push({ type: PKT.DATA_FIRST, payload });
+        if (state.packets.length <= LOG_INITIAL_PACKETS) log(`DATA_FIRST: ${payload.length}b`);
+
     } else if (pktType === PKT.DATA_CONT) {
-        state.packets.push({ type: PKT.DATA_CONT, payload: payload });
-        if (state.packets.length % 200 === 0) {
-            const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
-            const kb = Math.round(totalBytes / 1024);
-            const dots = '.'.repeat((Math.floor(state.packets.length / 200) % 3) + 1);
-            const estTotal = state.tp7FileDuration > 0 ? Math.round(state.tp7FileDuration * 8000) : 0;
-            const pct = estTotal > 0 ? Math.min(99, Math.round(totalBytes / estTotal * 100)) : 0;
-            const pctStr = pct > 0 ? `${pct}% ` : '';
-            elements.transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
-            log(`Transfer: ${pctStr}(${kb}KB)`);
-        }
+        state.packets.push({ type: PKT.DATA_CONT, payload });
+        if (state.packets.length % PROGRESS_LOG_INTERVAL === 0) logTransferProgress();
+
     } else if (pktType === PKT.MIDI) {
-        for (let i = 3; i < data.length - 5; i++) {
-            const evt = data[i];
+        handleMidiPacket(data);
+    }
+}
 
-            // TRACK_EVENT - file info
-            // Verify this is actual command by checking 0x7F wrapper at i-2
-            if (evt === CMD.TRACK_EVENT && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
-                const msbPos = i - 1;
-                if (msbPos >= 0 && data[msbPos] < MIDI.HIGH_BIT) {
-                    const packed = [];
-                    for (let j = msbPos; j < data.length && data[j] !== SYSEX.END; j++) {
-                        if (data[j] < MIDI.HIGH_BIT) packed.push(data[j]);
-                    }
-                    const unpacked = midi7bitUnpack(packed);
-                    if (unpacked.length >= 16 && unpacked[0] === CMD.TRACK_EVENT) {
-                        state.tp7SampleRate = readUint32LE(unpacked, 1);
-                        state.tp7NumFrames = readUint32LE(unpacked, 5);
-                        state.tp7NumTracks = unpacked[9];
-                        state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
-                        // Parse date/time
-                        const year = 1980 + unpacked[10];
-                        const month = unpacked[11];
-                        const day = unpacked[12];
-                        const hour = unpacked[13];
-                        const minute = unpacked[14];
-                        const second = unpacked[15];
-                        state.tp7RecordDate = new Date(year, month, day, hour, minute, second);
-                        if (state.tp7FileDuration > 0) {
-                            elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
-                        }
-                        // Update metadata display
-                        updateTrackMeta();
-                    }
-                }
-                const cleaned = [];
-                for (let j = i + 1; j < data.length; j++) {
-                    if (data[j] < MIDI.HIGH_BIT && data[j] !== SYSEX.END) {
-                        cleaned.push(data[j]);
-                    }
-                }
-                const str = new TextDecoder().decode(new Uint8Array(cleaned));
-                const idx = str.indexOf('recor');
-                if (idx >= 0) {
-                    state.pathBytes = cleaned.slice(idx);
-                    const cleanName = str.slice(idx).replace(/\0/g, '').replace('.wav', '');
+/** Log transfer progress every 200 packets */
+function logTransferProgress() {
+    const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
+    const kb = Math.round(totalBytes / 1024);
+    const estTotal = state.tp7FileDuration > 0 ? Math.round(state.tp7FileDuration * ADPCM.BYTES_PER_SEC) : 0;
+    const pct = estTotal > 0 ? Math.min(99, Math.round(totalBytes / estTotal * 100)) : 0;
+    const pctStr = pct > 0 ? `${pct}% ` : '';
+    const dots = '.'.repeat((Math.floor(state.packets.length / PROGRESS_LOG_INTERVAL) % 3) + 1);
+    elements.transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
+    log(`Transfer: ${pctStr}(${kb}KB)`);
+}
 
-                    // If track changed, reset transferred audio
-                    if (state.currentFilename && state.currentFilename !== cleanName) {
-                        state.transferredSamples = null;
-                        state.transferredFilename = null;
-                        state.lastWavBlob = null;
-                        state.words = [];
-                        if (elements.previewBtn) {
-                            elements.previewBtn.disabled = true;
-                            elements.previewBtn.textContent = '🔇';
-                            elements.previewBtn.classList.remove('playing');
-                        }
-                        // Hide transcription if track changed
-                        if (elements.resultSection) {
-                            elements.resultSection.classList.add('hidden');
-                        }
-                        if (elements.tp7Words) {
-                            elements.tp7Words.innerHTML = '';
-                        }
-                        // Stop and reset preview audio
-                        if (onPreviewReset) onPreviewReset();
-                        log('Track changed, preview reset');
-                    }
+/**
+ * Route incoming MIDI packet to the appropriate handler
+ * MIDI packets contain product-specific commands wrapped in 0x7F
+ */
+function handleMidiPacket(data) {
+    // Scan for command byte inside the packet (skip BLE header, leave tail margin)
+    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - BLE_MIDI.MIN_CMD_TAIL; i++) {
+        const command = data[i];
 
-                    state.currentFilename = cleanName;
-                    log(`File: ${cleanName}`, 'success');
-                    elements.filenameEl.textContent = cleanName;
-                    elements.trackSection.classList.remove('hidden');
-                    updateButtonStates();
-                }
-                break;
+        if (command === CMD.TRACK_EVENT && isProductCmd(data, i)) {
+            handleTrackEvent(data, i);
+            return;
+        }
+        if (command === CMD.POSITION_EVENT && isProductCmd(data, i)) {
+            handlePositionEvent(data, i);
+            return;
+        }
+        if (command === CMD.PLAYBACK_STATE && isProductCmd(data, i)) {
+            const val = readFirstDataByte(data, i);
+            if (val !== null) {
+                state.tp7Playing = (val === 1);
+                elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
+                log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
             }
-
-            // POSITION_EVENT - playback position
-            // Format: 7F [MSB] 4D [b0] [b1] [b2] [b3] - LE32 milliseconds with MSB unpacking
-            if (evt === CMD.POSITION_EVENT && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
-                const msb = data[i-1]; // MSB indicator byte
-                // Collect 4 bytes after CMD.POSITION_EVENT (0x4D)
-                const posBytes = [];
-                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
-                    if (data[j] < MIDI.HIGH_BIT) {
-                        posBytes.push(data[j]);
-                        if (posBytes.length >= 4) break;
-                    }
-                }
-                if (posBytes.length >= 4) {
-                    // Apply MSB: bit1->b0, bit2->b1, bit3->b2, bit4->b3
-                    const b0 = posBytes[0] | ((msb & 0x02) ? 0x80 : 0);
-                    const b1 = posBytes[1] | ((msb & 0x04) ? 0x80 : 0);
-                    const b2 = posBytes[2] | ((msb & 0x08) ? 0x80 : 0);
-                    const b3 = posBytes[3] | ((msb & 0x10) ? 0x80 : 0);
-                    // LE32 decode: little-endian milliseconds
-                    const ms = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
-                    const seconds = ms / 1000;
-                    state.tp7CurrentPosition = seconds;
-
-                    if (state.tp7FileDuration <= 0 && seconds > 1) {
-                        state.tp7FileDuration = seconds + 60;
-                        elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
-                    }
-
-                    if (!state.sliderDragging) {
-                        elements.tp7Current.textContent = formatTime(seconds);
-                        if (state.tp7FileDuration > 0) {
-                            elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
-                        }
-                    }
-
-                    // Update word highlighting
-                    if (onPositionUpdate) onPositionUpdate(seconds);
-                }
-                break;
+            return;
+        }
+        if (command === CMD.SESSION_ACTIVE && isProductCmd(data, i)) {
+            const val = readFirstDataByte(data, i);
+            if (val !== null) log(`Session: ${val === 1 ? 'active' : 'inactive'}`);
+            return;
+        }
+        if (command === CMD.RECORDING_STATE && isProductCmd(data, i)) {
+            const val = readFirstDataByte(data, i);
+            if (val !== null) {
+                state.tp7Recording = (val === 1);
+                log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
             }
+            return;
+        }
+        if (command === CMD.AUDIO_COMPLETE) {
+            log('Audio transfer complete signal received');
+            return;
+        }
+    }
 
-            // PLAYBACK_STATE
-            if (evt === CMD.PLAYBACK_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
-                // Find the state value (skip timestamp bytes)
-                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
-                    if (data[j] < MIDI.HIGH_BIT) {
-                        state.tp7Playing = (data[j] === 1);
-                        elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
-                        log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
-                        break;
-                    }
-                }
-                break;
-            }
+    // Check for GREETING response (top-level TE command, not wrapped in 0x7F)
+    handleGreetingResponse(data);
+}
 
-            // SESSION_ACTIVE - session status response
-            if (evt === CMD.SESSION_ACTIVE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
-                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
-                    if (data[j] < MIDI.HIGH_BIT) {
-                        const active = (data[j] === 1);
-                        log(`Session: ${active ? 'active' : 'inactive'}`);
-                        break;
-                    }
-                }
-                break;
-            }
+/** Parse TRACK_EVENT: file metadata (sample rate, duration, date, filename) */
+function handleTrackEvent(data, cmdIdx) {
+    const msbIdx = cmdIdx - 1;
+    if (isDataByte(data[msbIdx])) {
+        const packed = extractDataBytes(data, msbIdx);
+        const unpacked = midi7bitUnpack(packed);
 
-            // RECORDING_STATE - recording status (log only, no UI control)
-            if (evt === CMD.RECORDING_STATE && i >= 5 && data[i-2] === TE_CMD.PRODUCT_SPECIFIC) {
-                for (let j = i + 1; j < data.length && data[j] !== SYSEX.END; j++) {
-                    if (data[j] < MIDI.HIGH_BIT) {
-                        state.tp7Recording = (data[j] === 1);
-                        log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
-                        break;
-                    }
-                }
-                break;
-            }
+        if (unpacked.length >= TRACK_EVT.MIN_SIZE && unpacked[0] === CMD.TRACK_EVENT) {
+            state.tp7SampleRate = readUint32LE(unpacked, TRACK_EVT.SAMPLE_RATE);
+            state.tp7NumFrames = readUint32LE(unpacked, TRACK_EVT.NUM_FRAMES);
+            state.tp7NumTracks = unpacked[TRACK_EVT.NUM_TRACKS];
+            state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
 
-            // AUDIO_COMPLETE - transfer complete signal
-            if (evt === CMD.AUDIO_COMPLETE) {
-                log('Audio transfer complete signal received');
-                break;
+            const d = TRACK_EVT.DATE;
+            state.tp7RecordDate = new Date(
+                TRACK_EVT.FAT_YEAR_OFFSET + unpacked[d], unpacked[d + 1], unpacked[d + 2],
+                unpacked[d + 3], unpacked[d + 4], unpacked[d + 5]
+            );
+
+            if (state.tp7FileDuration > 0) {
+                elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
             }
+            updateTrackMeta();
+        }
+    }
+
+    // Extract filename from the raw bytes after the command
+    const filenameBytes = extractDataBytes(data, cmdIdx + 1, false);
+    const filenameStr = new TextDecoder().decode(new Uint8Array(filenameBytes));
+    const RECORDINGS_FOLDER = 'recor';
+    const folderIdx = filenameStr.indexOf(RECORDINGS_FOLDER);
+
+    if (folderIdx >= 0) {
+        state.pathBytes = filenameBytes.slice(folderIdx);
+        const filename = filenameStr.slice(folderIdx).replace(/\0/g, '').replace('.wav', '');
+
+        if (state.currentFilename && state.currentFilename !== filename) {
+            resetTrackState();
         }
 
-        // Check for GREETING response (at position 8, not wrapped in 0x7F)
-        // Format: F0 00 20 76 19 40 20 [rid] 01 00 00 [device_info...] F7
-        for (let i = 3; i < data.length - 10; i++) {
-            if (data[i] === SYSEX.START &&
-                data[i+1] === SYSEX.MFG_1 &&
-                data[i+2] === SYSEX.MFG_2 &&
-                data[i+3] === SYSEX.MFG_3 &&
-                data[i+8] === TE_CMD.GREETING) {
-                // Extract device info string
-                const infoBytes = [];
-                for (let j = i + 11; j < data.length && data[j] !== SYSEX.END; j++) {
-                    if (data[j] < MIDI.HIGH_BIT && data[j] !== 0) {
-                        infoBytes.push(data[j]);
-                    }
-                }
-                if (infoBytes.length > 0) {
-                    const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
-                    // Parse key:value pairs
-                    const info = {};
-                    infoStr.split(';').forEach(pair => {
-                        const [key, val] = pair.split(':');
-                        if (key && val) info[key.trim()] = val.trim();
-                    });
-                    // Display device info (all except serial)
-                    const parts = [];
-                    if (info.product) parts.push(`product: ${info.product}`);
-                    if (info.sw_version) parts.push(`fw: ${info.sw_version}`);
-                    if (info.os_version && info.os_version !== info.sw_version) parts.push(`os: ${info.os_version}`);
-                    if (info.mode) parts.push(`mode: ${info.mode}`);
-                    if (info.sku) parts.push(`sku: ${info.sku}`);
-                    if (elements.deviceInfoEl && parts.length > 0) {
-                        elements.deviceInfoEl.textContent = parts.join(' · ');
-                        elements.deviceInfoSection.classList.remove('hidden');
-                    }
-                }
-                break;
+        state.currentFilename = filename;
+        log(`File: ${filename}`, 'success');
+        elements.filenameEl.textContent = filename;
+        elements.trackSection.classList.remove('hidden');
+        updateButtonStates();
+    }
+}
+
+/** Reset state when user switches to a different track on TP-7 */
+function resetTrackState() {
+    state.transferredSamples = null;
+    state.transferredFilename = null;
+    state.lastWavBlob = null;
+    state.words = [];
+    if (elements.previewBtn) {
+        elements.previewBtn.disabled = true;
+        elements.previewBtn.textContent = '🔇';
+        elements.previewBtn.classList.remove('playing');
+    }
+    if (elements.resultSection) elements.resultSection.classList.add('hidden');
+    if (elements.tp7Words) elements.tp7Words.innerHTML = '';
+    if (onPreviewReset) onPreviewReset();
+    log('Track changed, preview reset');
+}
+
+/** Parse POSITION_EVENT: current playback position in milliseconds */
+function handlePositionEvent(data, cmdIdx) {
+    const msbByte = data[cmdIdx - 1];
+    const posBytes = collectDataBytes(data, cmdIdx, 4);
+    if (posBytes.length < 4) return;
+
+    const ms = decodeInlineMsbLE32(msbByte, posBytes);
+    const seconds = ms / 1000;
+    state.tp7CurrentPosition = seconds;
+
+    // Estimate duration if unknown (file was already playing when we connected)
+    if (state.tp7FileDuration <= 0 && seconds > 1) {
+        state.tp7FileDuration = seconds + DURATION_ESTIMATE_PADDING_SEC;
+        elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
+    }
+
+    if (!state.sliderDragging) {
+        elements.tp7Current.textContent = formatTime(seconds);
+        if (state.tp7FileDuration > 0) {
+            const pct = Math.min(100, (seconds / state.tp7FileDuration) * 100);
+            elements.tp7Seek.value = pct;
+        }
+    }
+
+    if (onPositionUpdate) onPositionUpdate(seconds);
+}
+
+/** Parse GREETING response: device info as semicolon-delimited key:value pairs */
+function handleGreetingResponse(data) {
+    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - SYSEX.MIN_MSG_SIZE; i++) {
+        if (isSysexHeader(data, i) && data[i + SYSEX.CMD_OFFSET] === TE_CMD.GREETING) {
+            const infoBytes = extractDataBytes(data, i + SYSEX.GREETING_DATA_OFFSET)
+                .filter(b => b !== 0);
+            if (infoBytes.length === 0) break;
+
+            const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
+            const info = {};
+            infoStr.split(';').forEach(pair => {
+                const [key, val] = pair.split(':');
+                if (key && val) info[key.trim()] = val.trim();
+            });
+
+            const parts = [];
+            if (info.product) parts.push(`product: ${info.product}`);
+            if (info.sw_version) parts.push(`fw: ${info.sw_version}`);
+            if (info.os_version && info.os_version !== info.sw_version) parts.push(`os: ${info.os_version}`);
+            if (info.mode) parts.push(`mode: ${info.mode}`);
+            if (info.sku) parts.push(`sku: ${info.sku}`);
+            if (elements.deviceInfoEl && parts.length > 0) {
+                elements.deviceInfoEl.textContent = parts.join(' · ');
+                elements.deviceInfoSection.classList.remove('hidden');
             }
+            break;
         }
     }
 }
@@ -443,20 +425,7 @@ export async function tp7Stop() {
  */
 export async function tp7SeekTo(seconds) {
     if (!state.characteristic) return;
-    // Device expects LE32 milliseconds with MSB packing
-    const ms = Math.floor(seconds * 1000);
-    const b0 = ms & 0xFF;
-    const b1 = (ms >> 8) & 0xFF;
-    const b2 = (ms >> 16) & 0xFF;
-    const b3 = (ms >> 24) & 0xFF;
-    // Calculate MSB indicator: bit1=b0, bit2=b1, bit3=b2, bit4=b3
-    let msb = 0;
-    if (b0 >= 0x80) msb |= 0x02;
-    if (b1 >= 0x80) msb |= 0x04;
-    if (b2 >= 0x80) msb |= 0x08;
-    if (b3 >= 0x80) msb |= 0x10;
-    // Strip MSB from bytes for SysEx transmission
-    const args = [b0 & 0x7F, b1 & 0x7F, b2 & 0x7F, b3 & 0x7F];
+    const { msb, args } = encodeInlineMsbLE32(Math.floor(seconds * 1000));
     log(`Seek: ${formatTime(seconds)}`);
     await bleSend(frame(cmdWithMsb(CMD.SET_POSITION, nextRid(), msb, args)), 'SET_POSITION');
 

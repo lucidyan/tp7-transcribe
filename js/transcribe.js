@@ -1,6 +1,7 @@
 // Transcription API
 // ==================
 
+import { ADPCM } from './constants.js';
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
@@ -116,7 +117,7 @@ export function displayTranscription(result, samples) {
 
     // Use segments for display (includes punctuation), words for timeline density
     state.words = segments.length > 0 ? segments : words;
-    const duration = samples.length / 16000;
+    const duration = samples.length / ADPCM.SAMPLE_RATE;
 
     elements.transcriptionEl.innerHTML = '';
     if (segments.length > 0) {

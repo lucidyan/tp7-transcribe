@@ -1,12 +1,16 @@
 // Audio Transfer from TP-7
 // =========================
 
-import { CMD } from './constants.js';
+import { CMD, ADPCM } from './constants.js';
 import { frame, cmd, nextRid, requestAudioArgs, fileTransferPath } from './midi.js';
 import { decodeADPCM, createWavBlob } from './adpcm.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
 import { updateButtonStates } from './ble.js';
+
+const POLL_INTERVAL_MS = 500;
+const MAX_POLLS = 600;          // 600 * 500ms = 5 minutes max transfer time
+const STALL_THRESHOLD = 10;     // 10 * 500ms = 5 seconds with no new packets = done
 
 /**
  * Transfer audio data from TP-7 device
@@ -27,17 +31,17 @@ export async function transferAudio() {
     debugLog('TX', reqPkt, 'REQUEST_AUDIO');
     await state.characteristic.writeValueWithoutResponse(reqPkt);
 
-    // Wait for transfer to complete
+    // Wait for transfer to complete (poll until no new packets arrive)
     let lastCount = 0;
-    let stall = 0;
-    for (let i = 0; i < 600; i++) {
-        await sleep(500);
+    let stallCount = 0;
+    for (let i = 0; i < MAX_POLLS; i++) {
+        await sleep(POLL_INTERVAL_MS);
         if (state.packets.length !== lastCount) {
             lastCount = state.packets.length;
-            stall = 0;
+            stallCount = 0;
         } else {
-            stall++;
-            if (stall > 10 && state.packets.length > 0) break;
+            stallCount++;
+            if (stallCount > STALL_THRESHOLD && state.packets.length > 0) break;
         }
     }
 
@@ -53,7 +57,7 @@ export async function transferAudio() {
     // Decode ADPCM to PCM
     log('Decoding...');
     const samples = decodeADPCM(state.packets);
-    state.tp7FileDuration = samples.length / 16000;
+    state.tp7FileDuration = samples.length / ADPCM.SAMPLE_RATE;
     elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
     log(`Decoded: ${formatTime(state.tp7FileDuration)}`);
 
