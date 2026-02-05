@@ -4,7 +4,7 @@
 import { CMD, SYSEX } from './constants.js';
 import { frame, cmd } from './midi.js';
 import { decodeADPCM, createWavBlob } from './adpcm.js';
-import { elements, log, formatTime, sleep } from './ui.js';
+import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
 import { updateButtonStates } from './ble.js';
 
@@ -17,11 +17,15 @@ export async function transferAudio() {
 
     log('Starting transfer...');
     const pathArray = [0].concat(Array.from(state.pathBytes));
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.ENTER_FILE_TRANSFER, 2, pathArray)));
+    const enterPkt = frame(cmd(CMD.ENTER_FILE_TRANSFER, 2, pathArray));
+    debugLog('TX', enterPkt, 'ENTER_FILE_TRANSFER');
+    await state.characteristic.writeValueWithoutResponse(enterPkt);
     await sleep(1000);
 
     log('Requesting audio...');
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT])));
+    const reqPkt = frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT]));
+    debugLog('TX', reqPkt, 'REQUEST_AUDIO');
+    await state.characteristic.writeValueWithoutResponse(reqPkt);
 
     // Wait for transfer to complete
     let lastCount = 0;
@@ -41,7 +45,9 @@ export async function transferAudio() {
     log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes/1024)}KB`, 'success');
 
     // Close file transfer (but keep session open)
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.QUIT_FILE_TRANSFER, 4)));
+    const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, 4));
+    debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
+    await state.characteristic.writeValueWithoutResponse(quitPkt);
     await sleep(300);
 
     // Decode ADPCM to PCM

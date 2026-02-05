@@ -29,24 +29,14 @@
 
 ---
 
-## Testing
-
-### 2026-01-30
-
-- [ ] SET_POSITION (seek) - slider drag sends position to TP-7, needs verification
-
-### 2026-01-29
-
-- [ ] TP-7 Stop command - may need protocol verification
-- [ ] Double-stop reset - depends on position tracking
-- [ ] Slider updates - needs POSITION_EVENT to work
-- [ ] Prev/Next track - experimental, may need tuning
-
----
-
 ## Fixed
 
 ### 2026-01-30
+
+- [x] SET_POSITION (seek) - slider drag sends position via tp7SeekTo
+- [x] TP-7 Stop command - tp7Stop implemented
+- [x] Double-stop reset - tp7Stop calls pause + tp7SeekTo(0)
+- [x] Slider updates - POSITION_EVENT parsing updates slider
 
 - [x] OpenAI word timestamps - changed timestamp_granularities to array ['segment']
 - [x] Reset params button - now uses BUILTIN_PROVIDERS directly
@@ -80,4 +70,4 @@
 - MIDI 7-bit: every 8 bytes = MSB indicator + 7 data bytes
 - Audio resampled to native rate (44.1/48kHz) for iOS AudioContext
 - Slider requires tp7FileDuration > 0
-- ElevenLabs CORS blocks mobile browsers - use OpenAI on mobile or check VPN
+- API calls may fail with VPN enabled - check network settings

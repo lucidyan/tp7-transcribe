@@ -3,8 +3,18 @@
 
 import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, SYSEX, MIDI, TE_CMD } from './constants.js';
 import { midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting } from './midi.js';
-import { elements, log, formatTime, sleep } from './ui.js';
+import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
+
+/**
+ * Send BLE packet with debug logging
+ * @param {Uint8Array} packet - Framed BLE MIDI packet
+ * @param {string} [label] - Optional label for debug
+ */
+async function bleSend(packet, label) {
+    debugLog('TX', packet, label);
+    await state.characteristic.writeValueWithoutResponse(packet);
+}
 
 // Preview sync functions - will be set by main.js
 let onPreviewPlay = null;
@@ -33,6 +43,11 @@ export function handleNotification(event) {
     const pktType = data[0];
     const payload = data.slice(1);
 
+    // Debug log all incoming packets (skip DATA_CONT to avoid flooding)
+    if (pktType !== PKT.DATA_CONT) {
+        debugLog('RX', data);
+    }
+
     if (pktType === PKT.DATA_FIRST) {
         state.packets.push({ type: PKT.DATA_FIRST, payload: payload });
         if (state.packets.length <= 3) {
@@ -51,9 +66,6 @@ export function handleNotification(event) {
             log(`Transfer: ${pctStr}(${kb}KB)`);
         }
     } else if (pktType === PKT.MIDI) {
-        // DEBUG: log raw MIDI packet
-        console.log('MIDI raw:', Array.from(data).map(b => b.toString(16).padStart(2,'0')).join(' '));
-
         for (let i = 3; i < data.length - 5; i++) {
             const evt = data[i];
 
@@ -292,13 +304,13 @@ export async function connect() {
 
         // Send GREETING first (official app pattern)
         log('Sending greeting...');
-        await state.characteristic.writeValueWithoutResponse(frame(greeting(1)));
+        await bleSend(frame(greeting(1)), 'GREETING');
 
         await sleep(150);
 
         // Then START_SESSION
         log('Starting session...');
-        await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, 2)));
+        await bleSend(frame(cmd(CMD.START_SESSION, 2)), 'START_SESSION');
 
         await sleep(2000);
 
@@ -389,7 +401,7 @@ export function disconnect() {
 export async function tp7Play() {
     if (!state.characteristic) return;
     log('TP-7: Play');
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    await bleSend(frame(cmd(CMD.START_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)), 'START_PLAYBACK');
     state.tp7Playing = true;
     elements.tp7PlayBtn.textContent = '⏸';
     if (onPreviewPlay) onPreviewPlay();
@@ -401,7 +413,7 @@ export async function tp7Play() {
 export async function tp7Pause() {
     if (!state.characteristic) return;
     log('TP-7: Pause');
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    await bleSend(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)), 'STOP_PLAYBACK');
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
@@ -413,7 +425,7 @@ export async function tp7Pause() {
 export async function tp7Stop() {
     if (!state.characteristic) return;
     log('TP-7: Stop');
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)));
+    await bleSend(frame(cmd(CMD.STOP_PLAYBACK, Date.now() & SYSEX.MAX_7BIT)), 'STOP_PLAYBACK');
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
@@ -446,7 +458,7 @@ export async function tp7SeekTo(seconds) {
     // Strip MSB from bytes for SysEx transmission
     const args = [b0 & 0x7F, b1 & 0x7F, b2 & 0x7F, b3 & 0x7F];
     log(`Seek: ${formatTime(seconds)}`);
-    await state.characteristic.writeValueWithoutResponse(frame(cmdWithMsb(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, msb, args)));
+    await bleSend(frame(cmdWithMsb(CMD.SET_POSITION, Date.now() & SYSEX.MAX_7BIT, msb, args)), 'SET_POSITION');
 
     state.tp7CurrentPosition = seconds;
     elements.tp7Current.textContent = formatTime(seconds);
@@ -478,7 +490,7 @@ export async function refreshTrack() {
     if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
 
     log('Refreshing...');
-    await state.characteristic.writeValueWithoutResponse(frame(cmd(CMD.START_SESSION, Date.now() & SYSEX.MAX_7BIT)));
+    await bleSend(frame(cmd(CMD.START_SESSION, Date.now() & SYSEX.MAX_7BIT)), 'START_SESSION');
 
     await sleep(2000);
 

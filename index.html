@@ -167,11 +167,23 @@
                 </div>
             </div>
 
-            <!-- Log -->
-            <details class="section" open>
-                <summary>Log</summary>
-                <div id="log"></div>
-            </details>
+            <!-- Log / Debug -->
+            <div class="section log-section">
+                <div class="log-tabs">
+                    <button class="log-tab active" data-tab="log">Log</button>
+                    <button class="log-tab" data-tab="debug">Debug</button>
+                </div>
+                <div class="log-pane active" id="log-pane">
+                    <div id="log"></div>
+                </div>
+                <div class="log-pane" id="debug-pane">
+                    <div class="debug-toolbar">
+                        <button class="small-btn" id="debug-copy-btn">Copy All</button>
+                        <button class="small-btn" id="debug-clear-btn">Clear</button>
+                    </div>
+                    <div id="debug-log"></div>
+                </div>
+            </div>
 
             <!-- Device Info Footer -->
             <footer id="device-info-section" class="footer hidden">

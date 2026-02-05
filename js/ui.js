@@ -1,6 +1,16 @@
 // UI Utilities
 // =============
 
+import { CMD, TE_CMD, PKT } from './constants.js';
+
+// Reverse lookup: command byte → name
+const CMD_NAMES = {};
+for (const [name, val] of Object.entries(CMD)) CMD_NAMES[val] = name;
+for (const [name, val] of Object.entries(TE_CMD)) CMD_NAMES[val] = name;
+
+const PKT_NAMES = {};
+for (const [name, val] of Object.entries(PKT)) PKT_NAMES[val] = name;
+
 /**
  * @typedef {Object} Elements
  * @property {HTMLButtonElement} connectBtn
@@ -16,6 +26,9 @@
  * @property {HTMLElement} deviceInfoSection
  * @property {HTMLElement} deviceInfoEl
  * @property {HTMLElement} logEl
+ * @property {HTMLElement} debugLogEl
+ * @property {HTMLButtonElement} debugCopyBtn
+ * @property {HTMLButtonElement} debugClearBtn
  * @property {HTMLElement} resultSection
  * @property {HTMLElement} transcriptionEl
  * @property {HTMLButtonElement} copyBtn
@@ -58,6 +71,9 @@ export const elements = {
     deviceInfoSection: null,
     deviceInfoEl: null,
     logEl: null,
+    debugLogEl: null,
+    debugCopyBtn: null,
+    debugClearBtn: null,
     resultSection: null,
     transcriptionEl: null,
     copyBtn: null,
@@ -102,6 +118,9 @@ export function initElements() {
     elements.deviceInfoSection = document.getElementById('device-info-section');
     elements.deviceInfoEl = document.getElementById('device-info');
     elements.logEl = document.getElementById('log');
+    elements.debugLogEl = document.getElementById('debug-log');
+    elements.debugCopyBtn = document.getElementById('debug-copy-btn');
+    elements.debugClearBtn = document.getElementById('debug-clear-btn');
     elements.resultSection = document.getElementById('result-section');
     elements.transcriptionEl = document.getElementById('transcription');
     elements.copyBtn = document.getElementById('copy-btn');
@@ -127,6 +146,31 @@ export function initElements() {
     elements.addProviderBtn = document.getElementById('addProviderBtn');
     elements.deleteProviderBtn = document.getElementById('deleteProviderBtn');
     elements.addProviderModal = document.getElementById('addProviderModal');
+
+    // Debug tab switching
+    document.querySelectorAll('.log-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+            document.querySelectorAll('.log-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.log-pane').forEach(p => p.classList.remove('active'));
+            tab.classList.add('active');
+            document.getElementById(tab.dataset.tab + '-pane').classList.add('active');
+        });
+    });
+
+    // Debug copy all
+    elements.debugCopyBtn.addEventListener('click', () => {
+        const entries = elements.debugLogEl.querySelectorAll('.debug-entry');
+        const lines = Array.from(entries).map(e => e.textContent).join('\n');
+        navigator.clipboard.writeText(lines).then(() => {
+            elements.debugCopyBtn.textContent = 'Copied!';
+            setTimeout(() => { elements.debugCopyBtn.textContent = 'Copy All'; }, 1500);
+        });
+    });
+
+    // Debug clear
+    elements.debugClearBtn.addEventListener('click', () => {
+        elements.debugLogEl.innerHTML = '';
+    });
 }
 
 /**
@@ -142,6 +186,60 @@ export function log(msg, type = '') {
     elements.logEl.insertBefore(entry, elements.logEl.firstChild);
     while (elements.logEl.children.length > 100) {
         elements.logEl.removeChild(elements.logEl.lastChild);
+    }
+}
+
+/**
+ * Log raw BLE command to debug panel
+ * @param {'TX'|'RX'} dir - Direction: TX = sent, RX = received
+ * @param {Uint8Array|number[]} bytes - Raw bytes
+ * @param {string} [label] - Optional label override
+ */
+export function debugLog(dir, bytes, label) {
+    if (!elements.debugLogEl) return;
+    const now = new Date();
+    const ts = now.toLocaleTimeString('en-US', { hour12: false }) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+    const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
+
+    // Auto-detect label from command byte if not provided
+    if (!label) {
+        const arr = Array.from(bytes);
+        // Check packet type for RX
+        if (dir === 'RX' && arr.length > 0) {
+            const pktName = PKT_NAMES[arr[0]];
+            if (pktName === 'DATA_FIRST' || pktName === 'DATA_CONT') {
+                label = pktName;
+            } else if (pktName === 'MIDI') {
+                // Find command byte inside MIDI packet
+                for (let i = 3; i < arr.length; i++) {
+                    if (CMD_NAMES[arr[i]] && arr[i] >= 0x40) {
+                        label = CMD_NAMES[arr[i]];
+                        break;
+                    }
+                }
+                if (!label) label = 'MIDI';
+            }
+        }
+        // For TX, find command byte in SysEx
+        if (dir === 'TX') {
+            for (let i = 8; i < arr.length && i < 12; i++) {
+                if (arr[i] === 0x01) { label = 'GREETING'; break; }
+                if (CMD_NAMES[arr[i]] && arr[i] >= 0x40) { label = CMD_NAMES[arr[i]]; break; }
+            }
+            if (!label) label = 'CMD';
+        }
+    }
+
+    const entry = document.createElement('div');
+    entry.className = 'debug-entry';
+    const dirClass = dir === 'TX' ? 'tx' : 'rx';
+    const arrow = dir === 'TX' ? '\u2192' : '\u2190';
+    entry.innerHTML = `<span class="debug-time">${ts}</span><span class="debug-dir ${dirClass}">${arrow} ${dir}</span><span class="debug-label">${label}</span><span class="debug-hex">${hex}</span>`;
+    elements.debugLogEl.insertBefore(entry, elements.debugLogEl.firstChild);
+
+    // Keep max 500 entries
+    while (elements.debugLogEl.children.length > 500) {
+        elements.debugLogEl.removeChild(elements.debugLogEl.lastChild);
     }
 }
 

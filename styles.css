@@ -428,33 +428,6 @@ button.primary:active:not(:disabled) {
     color: white;
 }
 
-/* Collapsible Sections */
-details.section {
-    padding: 0;
-}
-
-details.section summary {
-    padding: 14px 16px;
-    cursor: pointer;
-    font-size: 0.9rem;
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    list-style: none;
-}
-
-details.section summary::-webkit-details-marker {
-    display: none;
-}
-
-details.section[open] summary {
-    border-bottom: 1px solid var(--border);
-}
-
-details.section > *:not(summary) {
-    padding: 16px;
-}
-
 /* Settings */
 .settings {
     background: var(--surface);
@@ -599,7 +572,47 @@ details.section > *:not(summary) {
 }
 .modal textarea { min-height: 60px; resize: vertical; }
 
-/* Log */
+/* Log / Debug Tabs */
+.log-section {
+    padding: 0 !important;
+}
+
+.log-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+}
+
+.log-tab {
+    flex: 1;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 0.9rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+}
+
+.log-tab.active {
+    color: var(--accent);
+    border-bottom: 2px solid var(--accent);
+}
+
+.log-tab:active {
+    background: transparent;
+}
+
+.log-pane {
+    display: none;
+    padding: 16px;
+}
+
+.log-pane.active {
+    display: block;
+}
+
 #log {
     background: var(--bg);
     border-radius: 8px;
@@ -629,6 +642,65 @@ details.section > *:not(summary) {
 
 .log-entry.success .msg {
     color: var(--success);
+}
+
+/* Debug Log */
+.debug-toolbar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.debug-toolbar .small-btn {
+    padding: 6px 12px;
+    font-size: 0.8rem;
+}
+
+#debug-log {
+    background: var(--bg);
+    border-radius: 8px;
+    padding: 12px;
+    height: 250px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+.debug-entry {
+    padding: 3px 0;
+    border-bottom: 1px solid rgba(68, 68, 68, 0.3);
+    white-space: nowrap;
+}
+
+.debug-entry .debug-time {
+    color: var(--text-dim);
+    margin-right: 6px;
+}
+
+.debug-entry .debug-dir {
+    font-weight: 600;
+    margin-right: 4px;
+}
+
+.debug-entry .debug-dir.tx {
+    color: #4fc3f7;
+}
+
+.debug-entry .debug-dir.rx {
+    color: #aed581;
+}
+
+.debug-entry .debug-label {
+    color: var(--accent);
+    margin-right: 6px;
+}
+
+.debug-entry .debug-hex {
+    color: var(--text-dim);
+    word-break: break-all;
+    white-space: pre-wrap;
 }
 
 /* Warning */
