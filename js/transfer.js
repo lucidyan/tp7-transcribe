@@ -1,8 +1,8 @@
 // Audio Transfer from TP-7
 // =========================
 
-import { CMD, SYSEX } from './constants.js';
-import { frame, cmd } from './midi.js';
+import { CMD } from './constants.js';
+import { frame, cmd, nextRid, requestAudioArgs, fileTransferPath } from './midi.js';
 import { decodeADPCM, createWavBlob } from './adpcm.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
@@ -16,14 +16,14 @@ export async function transferAudio() {
     resetPackets();
 
     log('Starting transfer...');
-    const pathArray = [0].concat(Array.from(state.pathBytes));
-    const enterPkt = frame(cmd(CMD.ENTER_FILE_TRANSFER, 2, pathArray));
+    const enterPkt = frame(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)));
     debugLog('TX', enterPkt, 'ENTER_FILE_TRANSFER');
     await state.characteristic.writeValueWithoutResponse(enterPkt);
     await sleep(1000);
 
     log('Requesting audio...');
-    const reqPkt = frame(cmd(CMD.REQUEST_AUDIO, 3, [0, 0, 0, 0, 0, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT]));
+    const track = 0;
+    const reqPkt = frame(cmd(CMD.REQUEST_AUDIO, nextRid(), requestAudioArgs(track)));
     debugLog('TX', reqPkt, 'REQUEST_AUDIO');
     await state.characteristic.writeValueWithoutResponse(reqPkt);
 
@@ -45,7 +45,7 @@ export async function transferAudio() {
     log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes/1024)}KB`, 'success');
 
     // Close file transfer (but keep session open)
-    const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, 4));
+    const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()));
     debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
     await state.characteristic.writeValueWithoutResponse(quitPkt);
     await sleep(300);

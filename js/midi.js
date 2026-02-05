@@ -86,6 +86,45 @@ export function encode7bitLE(val) {
     ];
 }
 
+/** Request ID counter (14-bit, wraps at 0x3FFF) */
+let _rid = 0;
+
+/**
+ * Get next request ID for SysEx commands
+ * @returns {number} 14-bit request ID
+ */
+export function nextRid() {
+    _rid = (_rid + 1) & 0x3FFF;
+    return _rid;
+}
+
+/**
+ * Build REQUEST_AUDIO argument bytes
+ * @param {number} track - Track number (0-5)
+ * @param {number} [startSample=0] - First sample (LE32, 7-bit safe)
+ * @param {number[]} [endSample] - Last sample as 4 bytes (default: all samples)
+ * @returns {number[]} 9-byte argument array
+ */
+export function requestAudioArgs(track, startSample = 0, endSample) {
+    const start = [
+        startSample & MIDI.DATA_MASK,
+        (startSample >> 7) & MIDI.DATA_MASK,
+        (startSample >> 14) & MIDI.DATA_MASK,
+        (startSample >> 21) & MIDI.DATA_MASK
+    ];
+    const end = endSample || [SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT];
+    return [track, ...start, ...end];
+}
+
+/**
+ * Build file transfer path argument (null-prefix + path bytes)
+ * @param {number[]} pathBytes - File path bytes from TRACK_EVENT
+ * @returns {number[]} Path argument with null separator prefix
+ */
+export function fileTransferPath(pathBytes) {
+    return [0x00, ...pathBytes];
+}
+
 /**
  * Wrap SysEx message in BLE MIDI packet frame
  * @param {Uint8Array} sysex - SysEx message to wrap
