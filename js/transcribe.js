@@ -94,7 +94,7 @@ export async function transcribe(wavBlob, providers) {
 
         const result = await response.json();
         log(`Done: ${result.segments?.length || 0} segments, ${result.words?.length || 0} words`, 'success');
-        console.log('FULL RESPONSE:', JSON.stringify(result, null, 2));
+        console.log('FULL RESPONSE:', result);
         return result;
 
     } catch (err) {
