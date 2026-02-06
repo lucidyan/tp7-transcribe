@@ -218,7 +218,7 @@ export function debugLog(dir, bytes, label) {
             } else if (pktName === 'MIDI') {
                 // Find command byte after 0x7F product-specific wrapper
                 const wrapperIdx = arr.indexOf(SYSEX.MAX_7BIT, BLE_MIDI.HEADER_SIZE);
-                const scanStart = wrapperIdx >= 0 ? wrapperIdx + 1 : BLE_MIDI.HEADER_SIZE;
+                const scanStart = wrapperIdx >= 0 ? wrapperIdx + 2 : BLE_MIDI.HEADER_SIZE;
                 for (let i = scanStart; i < arr.length; i++) {
                     if (CMD_NAMES[arr[i]] && arr[i] >= CMD_RANGE_START) {
                         label = CMD_NAMES[arr[i]];

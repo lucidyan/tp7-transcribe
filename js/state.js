@@ -28,6 +28,7 @@
  *   lastWavBlob: Blob|null,
  *   tp7Playing: boolean,
  *   tp7Recording: boolean,
+ *   tp7Mode: string|null,
  *   tp7FirmwareVersion: string|null,
  *   tp7FileDuration: number,
  *   tp7NumFrames: number,
@@ -55,6 +56,7 @@ export const state = {
     // TP-7 state
     tp7Playing: false,
     tp7Recording: false,
+    tp7Mode: null,
     tp7FirmwareVersion: null,
     tp7FileDuration: 0,
     tp7NumFrames: 0,

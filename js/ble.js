@@ -140,49 +140,65 @@ function handleMidiPacket(data) {
 /** Parse TRACK_EVENT: file metadata (sample rate, duration, date, filename) */
 function handleTrackEvent(data, cmdIdx) {
     const msbIdx = cmdIdx - 1;
-    if (isDataByte(data[msbIdx])) {
-        const packed = extractDataBytes(data, msbIdx);
-        const unpacked = midi7bitUnpack(packed);
+    if (!isDataByte(data[msbIdx])) return;
 
-        if (unpacked.length >= TRACK_EVT.MIN_SIZE && unpacked[0] === CMD.TRACK_EVENT) {
-            state.tp7SampleRate = readUint32LE(unpacked, TRACK_EVT.SAMPLE_RATE);
-            state.tp7NumFrames = readUint32LE(unpacked, TRACK_EVT.NUM_FRAMES);
-            state.tp7NumTracks = unpacked[TRACK_EVT.NUM_TRACKS];
-            state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
+    const packed = extractDataBytes(data, msbIdx);
+    const unpacked = midi7bitUnpack(packed);
+    if (unpacked.length < TRACK_EVT.MIN_SIZE || unpacked[0] !== CMD.TRACK_EVENT) return;
 
-            const d = TRACK_EVT.DATE;
-            state.tp7RecordDate = new Date(
-                TRACK_EVT.FAT_YEAR_OFFSET + unpacked[d], unpacked[d + 1], unpacked[d + 2],
-                unpacked[d + 3], unpacked[d + 4], unpacked[d + 5]
-            );
+    // Metadata
+    state.tp7SampleRate = readUint32LE(unpacked, TRACK_EVT.SAMPLE_RATE);
+    state.tp7NumFrames = readUint32LE(unpacked, TRACK_EVT.NUM_FRAMES);
+    state.tp7NumTracks = unpacked[TRACK_EVT.NUM_TRACKS];
+    state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
 
-            if (state.tp7FileDuration > 0) {
-                elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
-            }
-            updateTrackMeta();
+    const d = TRACK_EVT.DATE;
+    state.tp7RecordDate = new Date(
+        TRACK_EVT.FAT_YEAR_OFFSET + unpacked[d], unpacked[d + 1], unpacked[d + 2],
+        unpacked[d + 3], unpacked[d + 4], unpacked[d + 5]
+    );
+
+    if (state.tp7FileDuration > 0) {
+        elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
+    }
+    updateTrackMeta();
+
+    // Folder + filename from unpacked bytes (no 7-bit encoding artifacts)
+    const pathParts = new TextDecoder()
+        .decode(new Uint8Array(unpacked.slice(TRACK_EVT.MIN_SIZE)))
+        .split('\0').filter(Boolean);
+    if (pathParts.length < 2) return;
+
+    const folder = pathParts[0];
+    const file = pathParts[pathParts.length - 1];
+
+    // Detect mode from folder
+    if (folder === 'recordings' || folder === 'library') {
+        if (state.tp7Mode !== folder) {
+            state.tp7Mode = folder;
+            log(`Mode: ${folder}`);
         }
     }
 
-    // Extract filename from the raw bytes after the command
-    const filenameBytes = extractDataBytes(data, cmdIdx + 1, false);
-    const filenameStr = new TextDecoder().decode(new Uint8Array(filenameBytes));
-    const RECORDINGS_FOLDER = 'recor';
-    const folderIdx = filenameStr.indexOf(RECORDINGS_FOLDER);
-
-    if (folderIdx >= 0) {
-        state.pathBytes = filenameBytes.slice(folderIdx);
-        const filename = filenameStr.slice(folderIdx).replace(/\0/g, '').replace('.wav', '');
-
-        if (state.currentFilename && state.currentFilename !== filename) {
-            resetTrackState();
-        }
-
-        state.currentFilename = filename;
-        log(`File: ${filename}`, 'success');
-        elements.filenameEl.textContent = filename;
-        elements.trackSection.classList.remove('hidden');
-        updateButtonStates();
+    // Raw path bytes for file transfer (7-bit encoding intact)
+    const rawBytes = extractDataBytes(data, cmdIdx + 1, false);
+    const rawStr = new TextDecoder().decode(new Uint8Array(rawBytes));
+    const folderStart = rawStr.indexOf(folder.slice(0, 5));
+    if (folderStart >= 0) {
+        state.pathBytes = rawBytes.slice(folderStart);
     }
+
+    const filename = folder + '/' + file.replace('.wav', '');
+
+    if (state.currentFilename && state.currentFilename !== filename) {
+        resetTrackState();
+    }
+
+    state.currentFilename = filename;
+    log(`File: ${filename}`, 'success');
+    elements.filenameEl.textContent = filename;
+    elements.trackSection.classList.remove('hidden');
+    updateButtonStates();
 }
 
 /** Reset state when user switches to a different track on TP-7 */
@@ -330,6 +346,7 @@ export function onDisconnected() {
     state.characteristic = null;
     state.tp7Playing = false;
     state.tp7Recording = false;
+    state.tp7Mode = null;
     state.tp7SampleRate = 0;
     state.tp7NumFrames = 0;
     state.tp7NumTracks = 0;
