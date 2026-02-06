@@ -81,7 +81,13 @@ function createTranscribeHandler(providerSettingsController) {
         }
 
         elements.transcribeBtn.disabled = true;
-        elements.transcribeBtn.textContent = 'Transcribing...';
+        const startTime = Date.now();
+        const dots = ['.', '..', '...'];
+        let tick = 0;
+        const timer = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            elements.transcribeBtn.textContent = `${elapsed}s${dots[tick++ % 3]}`;
+        }, 500);
 
         await sleep(0);
 
@@ -95,6 +101,7 @@ function createTranscribeHandler(providerSettingsController) {
         } catch (error) {
             log(`Error: ${error.message}`, 'error');
         } finally {
+            clearInterval(timer);
             elements.transcribeBtn.disabled = false;
             elements.transcribeBtn.textContent = 'Transcribe';
         }

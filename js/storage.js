@@ -28,14 +28,15 @@ export async function deleteTranscription(filename) {
     localStorage.setItem(STORAGE_KEY, encrypted);
 }
 
-export async function registerSeenFile(filename, metadata) {
-    const all = await loadTranscriptions();
-    const existing = all[filename];
-    if (!existing || existing.text === null) {
-        all[filename] = { text: null, ...metadata };
-        const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
-        localStorage.setItem(STORAGE_KEY, encrypted);
-    }
+// In-memory tracking of seen files (for batch discovery, not persisted)
+const seenFiles = new Map();
+
+export function registerSeenFile(filename, metadata) {
+    seenFiles.set(filename, metadata);
+}
+
+export function getSeenFiles() {
+    return seenFiles;
 }
 
 export async function exportTranscriptions() {

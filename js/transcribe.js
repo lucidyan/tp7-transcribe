@@ -95,6 +95,13 @@ export async function transcribe(wavBlob, providers) {
         const result = await response.json();
         log(`Done: ${result.segments?.length || 0} segments, ${result.words?.length || 0} words`, 'success');
         console.log('FULL RESPONSE:', result);
+        result._provider = {
+            id: providerId,
+            name: providers[providerId].name,
+            endpoint,
+            keyHeader,
+            params
+        };
         return result;
 
     } catch (err) {
@@ -179,6 +186,12 @@ export function displayTranscription(result, samples) {
 
     elements.resultSection.classList.remove('hidden');
 
+    // Show provider info
+    const provider = result._provider;
+    if (provider) {
+        updateProviderMeta(provider);
+    }
+
     // Save to encrypted storage
     if (state.currentFilename) {
         saveTranscription(state.currentFilename, {
@@ -188,7 +201,14 @@ export function displayTranscription(result, samples) {
             duration: state.tp7FileDuration,
             sampleRate: state.tp7SampleRate,
             numTracks: state.tp7NumTracks,
-            transcribedAt: new Date().toISOString()
+            transcribedAt: new Date().toISOString(),
+            provider: provider ? {
+                id: provider.id,
+                name: provider.name,
+                endpoint: provider.endpoint,
+                keyHeader: provider.keyHeader,
+                params: provider.params
+            } : null
         });
     }
 }
@@ -294,13 +314,39 @@ export function initCopyButtons() {
 }
 
 /**
+ * Update provider metadata display below transcription
+ */
+function updateProviderMeta(provider) {
+    let el = document.getElementById('provider-meta');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'provider-meta';
+        el.className = 'provider-meta';
+        elements.transcriptionEl.parentNode.insertBefore(el, elements.transcriptionEl.nextSibling);
+    }
+    const parts = [provider.name];
+    if (provider.params?.model) parts.push(provider.params.model);
+    if (provider.endpoint) {
+        try { parts.push(new URL(provider.endpoint).hostname); } catch { /* skip */ }
+    }
+    el.textContent = parts.join(' · ');
+}
+
+/**
  * Display a saved transcription from storage (text only, no player features)
  * @param {Object} data - Stored transcription data
  */
 export function displaySavedTranscription(data) {
     state.transcriptionText = data.text || '';
+    state.words = data.words || [];
     elements.transcriptionEl.textContent = state.transcriptionText || 'No transcription available';
     elements.resultSection.classList.remove('hidden');
+    if (data.provider) {
+        updateProviderMeta(data.provider);
+    } else {
+        const el = document.getElementById('provider-meta');
+        if (el) el.textContent = '';
+    }
 }
 
 /**
@@ -311,7 +357,8 @@ export function downloadWav() {
     const url = URL.createObjectURL(state.lastWavBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = (state.currentFilename || 'tp7_audio') + '.wav';
+    const basename = (state.currentFilename || 'tp7_audio').replace(/^.*\//, '').replace(/\.wav$/i, '');
+    a.download = basename + '.wav';
     a.click();
     URL.revokeObjectURL(url);
 }

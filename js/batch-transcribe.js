@@ -1,7 +1,7 @@
 // Batch Transcribe — Transcribe All Automation
 // ==============================================
 
-import { loadTranscriptions } from './storage.js';
+import { loadTranscriptions, getSeenFiles } from './storage.js';
 import { tp7LoadFile } from './ble.js';
 import { runTransfer } from './transfer.js';
 import { transcribe, displayTranscription } from './transcribe.js';
@@ -25,8 +25,9 @@ export async function startBatchTranscribe(providers) {
     }
 
     const transcriptions = await loadTranscriptions();
-    const untranscribed = Object.entries(transcriptions)
-        .filter(([key, data]) => key.startsWith('recordings/') && data.text === null);
+    const seen = getSeenFiles();
+    const untranscribed = [...seen.entries()]
+        .filter(([key]) => key.startsWith('recordings/') && !transcriptions[key]?.text);
 
     if (untranscribed.length === 0) {
         log('No untranscribed files found', 'error');
@@ -51,6 +52,11 @@ export async function startBatchTranscribe(providers) {
         elements.transcribeAllBtn.textContent = `Stop (${i + 1}/${untranscribed.length})`;
 
         try {
+            if (!state.characteristic) {
+                log('Device disconnected, stopping batch', 'error');
+                break;
+            }
+
             // Load file on device
             await tp7LoadFile(folder, file);
             await sleep(DELAY_AFTER_LOAD_MS);

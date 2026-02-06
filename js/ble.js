@@ -22,6 +22,8 @@ const DELAY_AFTER_CONNECT_MS = 300;
 const DELAY_AFTER_GREETING_MS = 150;
 const DELAY_SESSION_INIT_MS = 2000;
 const DELAY_STOP_BEFORE_SEEK_MS = 100;
+const RECONNECT_DELAY_MS = 2000;
+const MAX_RECONNECT_ATTEMPTS = 5;
 
 /**
  * Send BLE packet with debug logging
@@ -371,6 +373,8 @@ export async function connect() {
     }
 }
 
+let intentionalDisconnect = false;
+
 /**
  * Handle BLE disconnection
  */
@@ -401,6 +405,56 @@ export function onDisconnected() {
         state.tp7RecordDate = null;
         if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
     }
+
+    // Auto-reconnect if disconnect was not intentional
+    if (!intentionalDisconnect && state.bleDevice) {
+        attemptReconnect();
+    }
+    intentionalDisconnect = false;
+}
+
+/**
+ * Attempt to reconnect to previously paired device
+ */
+async function attemptReconnect() {
+    for (let i = 1; i <= MAX_RECONNECT_ATTEMPTS; i++) {
+        log(`Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`);
+        elements.statusText.textContent = `Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`;
+        await sleep(RECONNECT_DELAY_MS);
+
+        if (!state.bleDevice || intentionalDisconnect) return;
+
+        try {
+            const server = await state.bleDevice.gatt.connect();
+            const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
+            state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
+
+            await state.characteristic.startNotifications();
+            state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
+
+            log(`Reconnected to ${state.bleDevice.name}`, 'success');
+            elements.statusEl.classList.add('connected');
+            elements.statusText.textContent = `Connected: ${state.bleDevice.name}`;
+            elements.connectBtn.classList.add('hidden');
+            elements.disconnectBtn.classList.remove('hidden');
+            elements.trackSection.classList.remove('hidden');
+            if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = false;
+            if (elements.browserSection) elements.browserSection.classList.remove('hidden');
+
+            await sleep(DELAY_AFTER_CONNECT_MS);
+            await bleSend(frame(greeting(nextRid())), 'GREETING');
+            await sleep(DELAY_AFTER_GREETING_MS);
+            await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
+            await sleep(DELAY_SESSION_INIT_MS);
+
+            if (state.pathBytes) updateButtonStates();
+            return;
+        } catch (err) {
+            log(`Reconnect attempt ${i} failed: ${err.message}`, 'error');
+        }
+    }
+    log('Auto-reconnect failed. Click Connect to retry.', 'error');
+    elements.statusText.textContent = 'Disconnected';
 }
 
 /**
@@ -443,6 +497,7 @@ export function updateButtonStates() {
  * Disconnect from TP-7 device
  */
 export function disconnect() {
+    intentionalDisconnect = true;
     if (state.bleDevice && state.bleDevice.gatt.connected) {
         state.bleDevice.gatt.disconnect();
     }

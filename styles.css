@@ -502,6 +502,14 @@ button.primary:active:not(:disabled) {
     content: '✓ ';
 }
 
+.provider-meta {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    margin-top: 8px;
+    text-align: right;
+}
+
 /* Transcription */
 .transcription {
     background: var(--bg);

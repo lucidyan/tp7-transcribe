@@ -50,7 +50,7 @@ export async function refreshFileList() {
 
     const transcriptions = await loadTranscriptions();
     const entries = Object.entries(transcriptions)
-        .filter(([key, data]) => key.startsWith(activeFolder + '/') && data.text !== null)
+        .filter(([key, data]) => key.startsWith(activeFolder + '/') && data.text)
         .sort(([a], [b]) => b.localeCompare(a)); // newest first
 
     elements.fileList.innerHTML = '';
@@ -72,12 +72,7 @@ export async function refreshFileList() {
         dateSpan.className = 'file-date';
         dateSpan.textContent = parseDateFromFilename(filename);
 
-        const statusSpan = document.createElement('span');
-        statusSpan.className = 'file-status';
-        statusSpan.textContent = data.text !== null ? '✓' : '';
-
         item.appendChild(dateSpan);
-        item.appendChild(statusSpan);
 
         item.addEventListener('click', (e) => handleFileClick(e, filename, data));
         elements.fileList.appendChild(item);
