@@ -11,6 +11,9 @@ import { updateButtonStates } from './ble.js';
 const POLL_INTERVAL_MS = 500;
 const MAX_POLLS = 600;          // 600 * 500ms = 5 minutes max transfer time
 const STALL_THRESHOLD = 10;     // 10 * 500ms = 5 seconds with no new packets = done
+const DELAY_ENTER_TRANSFER_MS = 1000;
+const DELAY_QUIT_TRANSFER_MS = 300;
+const BYTES_PER_KB = 1024;
 
 /**
  * Transfer audio data from TP-7 device
@@ -23,7 +26,7 @@ export async function transferAudio() {
     const enterPkt = frame(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)));
     debugLog('TX', enterPkt, 'ENTER_FILE_TRANSFER');
     await state.characteristic.writeValueWithoutResponse(enterPkt);
-    await sleep(1000);
+    await sleep(DELAY_ENTER_TRANSFER_MS);
 
     log('Requesting audio...');
     const track = 0;
@@ -46,13 +49,13 @@ export async function transferAudio() {
     }
 
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
-    log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes/1024)}KB`, 'success');
+    log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes / BYTES_PER_KB)}KB`, 'success');
 
     // Close file transfer (but keep session open)
     const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()));
     debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
     await state.characteristic.writeValueWithoutResponse(quitPkt);
-    await sleep(300);
+    await sleep(DELAY_QUIT_TRANSFER_MS);
 
     // Decode ADPCM to PCM
     log('Decoding...');

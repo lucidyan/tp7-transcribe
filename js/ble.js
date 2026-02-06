@@ -13,6 +13,13 @@ import { state } from './state.js';
 const LOG_INITIAL_PACKETS = 3;
 const PROGRESS_LOG_INTERVAL = 200;
 const DURATION_ESTIMATE_PADDING_SEC = 60;
+const BYTES_PER_KB = 1024;
+const MAX_PROGRESS_PCT = 99;
+const PROGRESS_DOTS_CYCLE = 3;
+const DELAY_AFTER_CONNECT_MS = 300;
+const DELAY_AFTER_GREETING_MS = 150;
+const DELAY_SESSION_INIT_MS = 2000;
+const DELAY_STOP_BEFORE_SEEK_MS = 100;
 
 /**
  * Send BLE packet with debug logging
@@ -72,11 +79,11 @@ export function handleNotification(event) {
 /** Log transfer progress every 200 packets */
 function logTransferProgress() {
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
-    const kb = Math.round(totalBytes / 1024);
+    const kb = Math.round(totalBytes / BYTES_PER_KB);
     const estTotal = state.tp7FileDuration > 0 ? Math.round(state.tp7FileDuration * ADPCM.BYTES_PER_SEC) : 0;
-    const pct = estTotal > 0 ? Math.min(99, Math.round(totalBytes / estTotal * 100)) : 0;
+    const pct = estTotal > 0 ? Math.min(MAX_PROGRESS_PCT, Math.round(totalBytes / estTotal * 100)) : 0;
     const pctStr = pct > 0 ? `${pct}% ` : '';
-    const dots = '.'.repeat((Math.floor(state.packets.length / PROGRESS_LOG_INTERVAL) % 3) + 1);
+    const dots = '.'.repeat((Math.floor(state.packets.length / PROGRESS_LOG_INTERVAL) % PROGRESS_DOTS_CYCLE) + 1);
     elements.transferBtn.textContent = `${pctStr}${kb}KB${dots}`;
     log(`Transfer: ${pctStr}(${kb}KB)`);
 }
@@ -282,19 +289,19 @@ export async function connect() {
         elements.disconnectBtn.classList.remove('hidden');
         elements.trackSection.classList.remove('hidden');
 
-        await sleep(300);
+        await sleep(DELAY_AFTER_CONNECT_MS);
 
         // Send GREETING first (official app pattern)
         log('Sending greeting...');
         await bleSend(frame(greeting(nextRid())), 'GREETING');
 
-        await sleep(150);
+        await sleep(DELAY_AFTER_GREETING_MS);
 
         // Then START_SESSION
         log('Starting session...');
         await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
 
-        await sleep(2000);
+        await sleep(DELAY_SESSION_INIT_MS);
 
         if (state.pathBytes) {
             updateButtonStates();
@@ -412,7 +419,7 @@ export async function tp7Stop() {
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
 
-    await sleep(100);
+    await sleep(DELAY_STOP_BEFORE_SEEK_MS);
     await tp7SeekTo(0);
     state.tp7CurrentPosition = 0;
     elements.tp7Current.textContent = '0:00';
@@ -461,7 +468,7 @@ export async function refreshTrack() {
     log('Refreshing...');
     await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
 
-    await sleep(2000);
+    await sleep(DELAY_SESSION_INIT_MS);
 
     if (state.pathBytes) {
         updateButtonStates();

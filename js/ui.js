@@ -13,6 +13,7 @@ for (const [name, val] of Object.entries(PKT)) PKT_NAMES[val] = name;
 
 const MAX_LOG_ENTRIES = 100;
 const MAX_DEBUG_LOG_ENTRIES = 500;
+const COPIED_FEEDBACK_MS = 1500;
 const CMD_RANGE_START = 0x40;   // lowest product-specific command (START_SESSION)
 const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
 
@@ -168,7 +169,7 @@ export function initElements() {
         const lines = Array.from(entries).map(e => e.textContent).join('\n');
         navigator.clipboard.writeText(lines).then(() => {
             elements.debugCopyBtn.textContent = 'Copied!';
-            setTimeout(() => { elements.debugCopyBtn.textContent = 'Copy All'; }, 1500);
+            setTimeout(() => { elements.debugCopyBtn.textContent = 'Copy All'; }, COPIED_FEEDBACK_MS);
         });
     });
 

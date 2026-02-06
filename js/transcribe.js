@@ -6,6 +6,12 @@ import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
 
+const API_KEY_PREFIX_LEN = 8;
+const API_KEY_SUFFIX_LEN = 4;
+const ERROR_TEXT_MAX_LEN = 100;
+const MIN_MARKER_WIDTH_PCT = 0.5;
+const COPIED_FEEDBACK_MS = 2000;
+
 // Will be set by main.js
 let onWordSeek = null;
 export function setWordSeekCallback(fn) {
@@ -44,7 +50,7 @@ export async function transcribe(wavBlob, providers) {
 
     log(`Transcribing via ${providers[providerId].name}...`);
     log(`Endpoint: ${endpoint}`);
-    log(`API Key: ${apiKey ? apiKey.slice(0,8) + '...' + apiKey.slice(-4) : 'EMPTY'}`);
+    log(`API Key: ${apiKey ? apiKey.slice(0, API_KEY_PREFIX_LEN) + '...' + apiKey.slice(-API_KEY_SUFFIX_LEN) : 'EMPTY'}`);
 
     if (!endpoint) {
         log('No endpoint configured', 'error');
@@ -80,7 +86,7 @@ export async function transcribe(wavBlob, providers) {
 
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
-            log(`HTTP ${response.status}: ${errText.slice(0, 100)}`, 'error');
+            log(`HTTP ${response.status}: ${errText.slice(0, ERROR_TEXT_MAX_LEN)}`, 'error');
             return null;
         }
 
@@ -162,7 +168,7 @@ export function displayTranscription(result, samples) {
             const marker = document.createElement('div');
             marker.className = 'tp7-word';
             marker.style.left = (item.start / duration * 100) + '%';
-            marker.style.width = Math.max(0.5, ((item.end - item.start) / duration * 100)) + '%';
+            marker.style.width = Math.max(MIN_MARKER_WIDTH_PCT, ((item.end - item.start) / duration * 100)) + '%';
             elements.tp7Words.appendChild(marker);
         });
     }
@@ -180,7 +186,7 @@ export function copyTranscription() {
     if (!state.transcriptionText) return;
     navigator.clipboard.writeText(state.transcriptionText).then(() => {
         elements.copyBtn.textContent = 'Copied!';
-        setTimeout(() => { elements.copyBtn.textContent = 'Copy'; }, 2000);
+        setTimeout(() => { elements.copyBtn.textContent = 'Copy'; }, COPIED_FEEDBACK_MS);
     });
 }
 
