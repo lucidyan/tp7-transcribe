@@ -46,7 +46,9 @@ export async function transcribe(wavBlob, providers) {
     const endpoint = elements.endpointInput.value;
     const keyHeader = elements.keyHeaderInput.value;
     let params = {};
-    try { params = JSON.parse(elements.paramsJson.value); } catch {}
+    try { params = JSON.parse(elements.paramsJson.value); } catch {
+        log('Invalid params JSON, using defaults', 'error');
+    }
 
     log(`Transcribing via ${providers[providerId].name}...`);
     log(`Endpoint: ${endpoint}`);
@@ -174,7 +176,6 @@ export function displayTranscription(result, samples) {
     }
 
     state.pendingSamples = samples;
-    state.audioBuffer = null;
 
     elements.resultSection.classList.remove('hidden');
 }

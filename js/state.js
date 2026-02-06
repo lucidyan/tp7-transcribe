@@ -23,16 +23,9 @@
  *   packets: Packet[],
  *   pathBytes: number[]|null,
  *   currentFilename: string|null,
- *   audioContext: AudioContext|null,
- *   audioBuffer: AudioBuffer|null,
- *   sourceNode: AudioBufferSourceNode|null,
- *   isPlaying: boolean,
- *   startTime: number,
- *   pausedAt: number,
  *   words: Word[],
  *   transcriptionText: string,
  *   lastWavBlob: Blob|null,
- *   audioElement: HTMLAudioElement|null,
  *   tp7Playing: boolean,
  *   tp7Recording: boolean,
  *   tp7FirmwareVersion: string|null,
@@ -54,17 +47,10 @@ export const state = {
     pathBytes: null,
     currentFilename: null,
 
-    // Audio
-    audioContext: null,
-    audioBuffer: null,
-    sourceNode: null,
-    isPlaying: false,
-    startTime: 0,
-    pausedAt: 0,
+    // Transcription
     words: [],
     transcriptionText: '',
     lastWavBlob: null,
-    audioElement: null,
 
     // TP-7 state
     tp7Playing: false,
@@ -73,8 +59,8 @@ export const state = {
     tp7FileDuration: 0,
     tp7NumFrames: 0,
     tp7SampleRate: 0,
-    tp7NumTracks: 0,  // Number of tracks in file (1-6)
-    tp7RecordDate: null,  // Date object
+    tp7NumTracks: 0,
+    tp7RecordDate: null,
     tp7CurrentPosition: 0,
     sliderDragging: false,
 
