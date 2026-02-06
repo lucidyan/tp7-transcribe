@@ -1,15 +1,18 @@
 // TP-7 Seek Slider Controller
 // ==========================
 
-import { elements, formatTime, log } from './ui.js';
+import { elements, formatTime } from './ui.js';
 import { state } from './state.js';
 
 /**
  * @param {(seconds: number) => void} onSeek
  */
 export function initTp7SeekController(onSeek) {
+    let seekFired = false;
+
     function handleTp7SeekDrag() {
         state.sliderDragging = true;
+        seekFired = false;
         const value = parseFloat(elements.tp7Seek.value);
 
         if (state.tp7FileDuration <= 0) return;
@@ -19,17 +22,11 @@ export function initTp7SeekController(onSeek) {
     }
 
     function handleTp7SeekRelease() {
+        if (seekFired) return;
+        seekFired = true;
         state.sliderDragging = false;
 
-        if (!state.characteristic) {
-            log('Not connected', 'error');
-            return;
-        }
-
-        if (state.tp7FileDuration <= 0) {
-            log('Duration unknown', 'error');
-            return;
-        }
+        if (state.tp7FileDuration <= 0) return;
 
         const value = parseFloat(elements.tp7Seek.value);
         const seconds = (value / 100) * state.tp7FileDuration;

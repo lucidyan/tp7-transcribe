@@ -3,10 +3,8 @@
 
 import { elements, log } from './ui.js';
 import { state } from './state.js';
-import { setPreviewCallbacks } from './ble.js';
-import { setWordSeekCallback } from './transcribe.js';
 
-export function initPreviewController(onSeek) {
+export function initPreviewController() {
     let previewAudio = null;
     let previewBlobUrl = null;
     let previewEnabled = false;
@@ -130,7 +128,13 @@ export function initPreviewController(onSeek) {
         }
     }
 
-    setPreviewCallbacks(syncPreviewPlay, syncPreviewPause, syncPreviewSeek, resetPreview, updateWordHighlight);
-    setWordSeekCallback(onSeek);
     elements.previewBtn.addEventListener('click', togglePreview);
+
+    return {
+        syncPlay: syncPreviewPlay,
+        syncPause: syncPreviewPause,
+        syncSeek: syncPreviewSeek,
+        reset: resetPreview,
+        updateWordHighlight
+    };
 }

@@ -6,8 +6,8 @@
 
 import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo } from './ble.js';
-import { transcribe, displayTranscription, copyTranscription, downloadWav } from './transcribe.js';
+import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, setPreviewCallbacks } from './ble.js';
+import { transcribe, displayTranscription, copyTranscription, downloadWav, setWordSeekCallback } from './transcribe.js';
 import { runTransfer } from './transfer.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
@@ -76,7 +76,11 @@ async function initApp() {
     await providerSettingsController.init();
 
     bindStaticEvents(providerSettingsController);
-    initPreviewController((seconds) => tp7SeekTo(seconds));
+
+    const preview = initPreviewController();
+    setPreviewCallbacks(preview.syncPlay, preview.syncPause, preview.syncSeek, preview.reset, preview.updateWordHighlight);
+    setWordSeekCallback(tp7SeekTo);
+
     initTp7SeekController(tp7SeekTo);
 
     log('Ready. Connect to TP-7 to begin.');
