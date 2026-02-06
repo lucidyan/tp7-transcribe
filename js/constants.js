@@ -132,8 +132,8 @@ export const MIDI = {
 export const BLE_MIDI = {
     /** Bytes before SysEx data: pktType(1) + timestamp(2) */
     HEADER_SIZE: 3,
-    /** Minimum trailing bytes for command scanning */
-    MIN_CMD_TAIL: 5,
+    /** Minimum trailing bytes for command scanning: timestamp(1) + F7(1) */
+    MIN_CMD_TAIL: 2,
     /** Minimum index for product-specific command: HEADER(3) + 0x7F wrapper(2) */
     MIN_PRODUCT_CMD_IDX: 5
 };

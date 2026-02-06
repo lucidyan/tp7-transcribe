@@ -111,6 +111,11 @@ function handleMidiPacket(data) {
                 state.tp7Playing = (val === 1);
                 elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
                 log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
+                if (state.tp7Playing) {
+                    if (onPreviewPlay) onPreviewPlay();
+                } else {
+                    if (onPreviewPause) onPreviewPause();
+                }
             }
             return;
         }
