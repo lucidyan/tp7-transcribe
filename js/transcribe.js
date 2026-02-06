@@ -5,10 +5,10 @@ import { ADPCM } from './constants.js';
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
+import { saveTranscription, loadTranscriptions } from './storage.js';
 
 const API_KEY_PREFIX_LEN = 8;
 const API_KEY_SUFFIX_LEN = 4;
-const ERROR_TEXT_MAX_LEN = 100;
 const MIN_MARKER_WIDTH_PCT = 0.5;
 const COPIED_FEEDBACK_MS = 2000;
 
@@ -88,7 +88,7 @@ export async function transcribe(wavBlob, providers) {
 
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
-            log(`HTTP ${response.status}: ${errText.slice(0, ERROR_TEXT_MAX_LEN)}`, 'error');
+            log(`HTTP ${response.status}: ${errText}`, 'error');
             return null;
         }
 
@@ -178,17 +178,129 @@ export function displayTranscription(result, samples) {
     state.pendingSamples = samples;
 
     elements.resultSection.classList.remove('hidden');
+
+    // Save to encrypted storage
+    if (state.currentFilename) {
+        saveTranscription(state.currentFilename, {
+            text: state.transcriptionText,
+            words: state.words,
+            date: state.tp7RecordDate?.toISOString() || null,
+            duration: state.tp7FileDuration,
+            sampleRate: state.tp7SampleRate,
+            numTracks: state.tp7NumTracks,
+            transcribedAt: new Date().toISOString()
+        });
+    }
 }
 
 /**
- * Copy transcription text to clipboard
+ * Format seconds as SRT timestamp HH:MM:SS,mmm
+ * @param {number} seconds
+ * @returns {string}
  */
-export function copyTranscription() {
+function formatSrtTime(seconds) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    const ms = Math.round((seconds % 1) * 1000);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+/**
+ * Generate SRT subtitle text from word/segment timestamps
+ * @param {Array<{text?: string, word?: string, start: number, end: number}>} items
+ * @returns {string}
+ */
+function generateSRT(items) {
+    if (!items || items.length === 0) return state.transcriptionText || '';
+    return items.map((item, i) => {
+        const text = (item.text || item.word || '').trim();
+        return `${i + 1}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${text}`;
+    }).join('\n\n');
+}
+
+/**
+ * Get stored JSON for current file
+ * @returns {Promise<string>}
+ */
+async function generateJSON() {
+    if (!state.currentFilename) return '{}';
+    const all = await loadTranscriptions();
+    const data = all[state.currentFilename];
+    return data ? JSON.stringify(data, null, 2) : '{}';
+}
+
+const FORMAT_LABELS = { text: 'Copy', srt: 'Copy SRT', json: 'Copy JSON' };
+let activeFormat = 'text';
+
+function updateCopyLabel(label) {
+    elements.copyBtn.textContent = label || FORMAT_LABELS[activeFormat];
+}
+
+/**
+ * Copy transcription to clipboard in the active format
+ */
+async function copyActive() {
     if (!state.transcriptionText) return;
-    navigator.clipboard.writeText(state.transcriptionText).then(() => {
-        elements.copyBtn.textContent = 'Copied!';
-        setTimeout(() => { elements.copyBtn.textContent = 'Copy'; }, COPIED_FEEDBACK_MS);
+    let content;
+    if (activeFormat === 'srt') {
+        content = generateSRT(state.words);
+    } else if (activeFormat === 'json') {
+        content = await generateJSON();
+    } else {
+        content = state.transcriptionText;
+    }
+    await navigator.clipboard.writeText(content);
+    updateCopyLabel('Copied!');
+    setTimeout(() => updateCopyLabel(), COPIED_FEEDBACK_MS);
+}
+
+export function copyTranscription() {
+    copyActive();
+}
+
+/**
+ * Wire up split button: main = copy in active format, arrow = format selector
+ */
+export function initCopyButtons() {
+    // Main button: copy in active format
+    elements.copyBtn.addEventListener('click', () => copyActive());
+
+    // Arrow: toggle format selector
+    elements.copyArrow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        elements.copyMenu.classList.toggle('open');
     });
+
+    // Menu items: select format, update label, close
+    elements.copyMenu.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-format]');
+        if (!btn) return;
+        e.stopPropagation();
+        // Update selection
+        elements.copyMenu.querySelectorAll('button').forEach(b => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        activeFormat = btn.dataset.format;
+        updateCopyLabel();
+        elements.copyMenu.classList.remove('open');
+    });
+
+    // Click anywhere else: close menu
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.split-btn')) {
+            elements.copyMenu.classList.remove('open');
+        }
+    });
+}
+
+/**
+ * Display a saved transcription from storage (text only, no player features)
+ * @param {Object} data - Stored transcription data
+ */
+export function displaySavedTranscription(data) {
+    state.transcriptionText = data.text || '';
+    elements.transcriptionEl.textContent = state.transcriptionText || 'No transcription available';
+    elements.resultSection.classList.remove('hidden');
 }
 
 /**

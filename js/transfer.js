@@ -52,10 +52,12 @@ export async function transferAudio() {
     log(`Received: ${state.packets.length} packets, ${Math.round(totalBytes / BYTES_PER_KB)}KB`, 'success');
 
     // Close file transfer (but keep session open)
-    const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()));
-    debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
-    await state.characteristic.writeValueWithoutResponse(quitPkt);
-    await sleep(DELAY_QUIT_TRANSFER_MS);
+    if (state.characteristic) {
+        const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()));
+        debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
+        await state.characteristic.writeValueWithoutResponse(quitPkt);
+        await sleep(DELAY_QUIT_TRANSFER_MS);
+    }
 
     // Decode ADPCM to PCM
     log('Decoding...');

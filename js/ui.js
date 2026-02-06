@@ -38,6 +38,8 @@ const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
  * @property {HTMLElement} resultSection
  * @property {HTMLElement} transcriptionEl
  * @property {HTMLButtonElement} copyBtn
+ * @property {HTMLButtonElement} copyArrow
+ * @property {HTMLElement} copyMenu
  * @property {HTMLButtonElement} downloadBtn
  * @property {HTMLButtonElement} tp7PlayBtn
  * @property {HTMLButtonElement} tp7StopBtn
@@ -61,6 +63,12 @@ const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
  * @property {HTMLButtonElement} addProviderBtn
  * @property {HTMLButtonElement} deleteProviderBtn
  * @property {HTMLElement} addProviderModal
+ * @property {HTMLElement} browserSection
+ * @property {HTMLElement} fileList
+ * @property {HTMLButtonElement} transcribeAllBtn
+ * @property {HTMLButtonElement} importBtn
+ * @property {HTMLButtonElement} exportBtn
+ * @property {HTMLInputElement} importFile
  */
 
 /** @type {Elements} */
@@ -84,6 +92,8 @@ export const elements = {
     resultSection: null,
     transcriptionEl: null,
     copyBtn: null,
+    copyArrow: null,
+    copyMenu: null,
     downloadBtn: null,
     tp7PlayBtn: null,
     tp7StopBtn: null,
@@ -106,7 +116,13 @@ export const elements = {
     resetParamsBtn: null,
     addProviderBtn: null,
     deleteProviderBtn: null,
-    addProviderModal: null
+    addProviderModal: null,
+    browserSection: null,
+    fileList: null,
+    transcribeAllBtn: null,
+    importBtn: null,
+    exportBtn: null,
+    importFile: null
 };
 
 /**
@@ -132,6 +148,8 @@ export function initElements() {
     elements.resultSection = document.getElementById('result-section');
     elements.transcriptionEl = document.getElementById('transcription');
     elements.copyBtn = document.getElementById('copy-btn');
+    elements.copyArrow = document.getElementById('copy-arrow');
+    elements.copyMenu = document.getElementById('copy-menu');
     elements.downloadBtn = document.getElementById('download-btn');
     elements.tp7PlayBtn = document.getElementById('tp7-play-btn');
     elements.tp7StopBtn = document.getElementById('tp7-stop-btn');
@@ -155,6 +173,12 @@ export function initElements() {
     elements.addProviderBtn = document.getElementById('addProviderBtn');
     elements.deleteProviderBtn = document.getElementById('deleteProviderBtn');
     elements.addProviderModal = document.getElementById('addProviderModal');
+    elements.browserSection = document.getElementById('browser-section');
+    elements.fileList = document.getElementById('file-list');
+    elements.transcribeAllBtn = document.getElementById('transcribe-all-btn');
+    elements.importBtn = document.getElementById('import-btn');
+    elements.exportBtn = document.getElementById('export-btn');
+    elements.importFile = document.getElementById('import-file');
 
     // Debug tab switching
     document.querySelectorAll('.log-tab').forEach(tab => {

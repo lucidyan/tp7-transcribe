@@ -423,7 +423,83 @@ button.primary:active:not(:disabled) {
 
 .result-actions {
     display: flex;
-    gap: 8px;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+/* Split button (NN/g pattern) */
+.split-btn {
+    position: relative;
+    display: inline-flex;
+}
+
+.split-main {
+    padding: 10px 14px;
+    font-size: 0.9rem;
+    border-radius: 8px 0 0 8px;
+    border-right: 1px solid var(--border);
+    text-align: center;
+}
+
+/* Reserve width for longest label so button never resizes */
+.split-main::after {
+    content: 'Copy JSON';
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+
+.split-arrow {
+    padding: 10px 10px;
+    font-size: 0.65rem;
+    border-radius: 0 8px 8px 0;
+    border-left: none;
+}
+
+.split-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    z-index: 50;
+    white-space: nowrap;
+}
+
+.split-menu.open {
+    display: block;
+}
+
+.split-menu button {
+    display: block;
+    width: 100%;
+    padding: 10px 16px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.85rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.split-menu button:hover,
+.split-menu button:active {
+    background: var(--surface-hover);
+}
+
+.split-menu button.selected {
+    color: var(--accent);
+}
+
+.split-menu button.selected::before {
+    content: '✓ ';
 }
 
 /* Transcription */
@@ -744,6 +820,17 @@ button.primary:active:not(:disabled) {
 .warning-box a {
     color: var(--accent);
 }
+
+/* File Browser */
+.browser-tabs { display: flex; gap: 0; margin-bottom: 12px; }
+.browser-tab { flex: 1; padding: 10px; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; }
+.browser-tab.active { border-bottom-color: var(--accent); color: var(--accent); }
+.file-list { max-height: 200px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.file-item { padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+.file-item:active { background: var(--surface-hover); }
+.file-item .file-date { font-family: var(--font-mono); font-size: 0.85rem; }
+.file-item .file-status { color: var(--success); font-size: 1rem; }
+.file-item.active { background: var(--surface-hover); border-left: 3px solid var(--accent); }
 
 /* Hidden */
 .hidden {

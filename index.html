@@ -35,6 +35,16 @@
                 </div>
             </div>
 
+            <!-- File Browser -->
+            <div id="browser-section" class="section hidden">
+                <h2>Files</h2>
+                <div class="browser-tabs">
+                    <button class="browser-tab active" data-folder="recordings">Recordings</button>
+                    <button class="browser-tab" data-folder="library">Library</button>
+                </div>
+                <div class="file-list" id="file-list"></div>
+            </div>
+
             <!-- Current Track -->
             <div id="track-section" class="section hidden">
                 <h2>Current Track</h2>
@@ -75,8 +85,16 @@
                 <div class="result-header">
                     <h2>Transcription</h2>
                     <div class="result-actions">
-                        <button id="download-btn" class="small-btn">WAV</button>
-                        <button id="copy-btn" class="small-btn">Copy</button>
+                        <button id="download-btn" class="small-btn">&#8595; WAV</button>
+                        <div class="split-btn">
+                            <button id="copy-btn" class="split-main">Copy</button>
+                            <button id="copy-arrow" class="split-arrow">&#9662;</button>
+                            <div class="split-menu" id="copy-menu">
+                                <button data-format="text" class="selected">Text</button>
+                                <button data-format="srt">SRT</button>
+                                <button data-format="json">JSON</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="transcription" id="transcription"></div>
@@ -89,6 +107,14 @@
                     <button id="transfer-btn" class="primary" disabled>Transfer</button>
                     <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
                 </div>
+                <div class="transfer-buttons" style="margin-top: 8px;">
+                    <button id="transcribe-all-btn" class="primary" disabled>Transcribe All</button>
+                </div>
+                <div class="transfer-buttons" style="margin-top: 8px;">
+                    <button id="import-btn" class="small-btn">Import</button>
+                    <button id="export-btn" class="small-btn">Export</button>
+                </div>
+                <input type="file" id="import-file" accept=".json" hidden>
             </div>
 
 

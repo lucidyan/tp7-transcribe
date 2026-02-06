@@ -10,6 +10,7 @@ import {
 } from './midi.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
+import { registerSeenFile } from './storage.js';
 
 const LOG_INITIAL_PACKETS = 3;
 const PROGRESS_LOG_INTERVAL = 200;
@@ -220,6 +221,12 @@ function handleTrackEvent(data, cmdIdx) {
     }
 
     state.currentFilename = filename;
+    registerSeenFile(filename, {
+        date: state.tp7RecordDate?.toISOString() || null,
+        duration: state.tp7FileDuration,
+        sampleRate: state.tp7SampleRate,
+        numTracks: state.tp7NumTracks
+    });
     log(`File: ${filename}`, 'success');
     elements.filenameEl.textContent = filename;
     elements.trackSection.classList.remove('hidden');
@@ -335,6 +342,8 @@ export async function connect() {
         elements.connectBtn.classList.add('hidden');
         elements.disconnectBtn.classList.remove('hidden');
         elements.trackSection.classList.remove('hidden');
+        if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = false;
+        if (elements.browserSection) elements.browserSection.classList.remove('hidden');
 
         await sleep(DELAY_AFTER_CONNECT_MS);
 
@@ -373,6 +382,7 @@ export function onDisconnected() {
     elements.disconnectBtn.classList.add('hidden');
     elements.transferBtn.disabled = true;
     elements.transcribeBtn.disabled = !state.transferredSamples;
+    if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = true;
     state.characteristic = null;
     state.tp7Playing = false;
     state.tp7Recording = false;
