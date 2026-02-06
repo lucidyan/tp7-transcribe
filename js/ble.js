@@ -5,7 +5,8 @@ import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, TE_CMD, SYSEX, BLE_MIDI
 import {
     midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting, nextRid,
     isProductCmd, isDataByte, readFirstDataByte, collectDataBytes,
-    decodeInlineMsbLE32, encodeInlineMsbLE32, extractDataBytes, isSysexHeader
+    decodeInlineMsbLE32, encodeInlineMsbLE32, extractDataBytes, isSysexHeader,
+    loadFileArgs
 } from './midi.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state } from './state.js';
@@ -464,6 +465,17 @@ export async function tp7SeekTo(seconds) {
         elements.tp7Seek.value = (seconds / state.tp7FileDuration) * 100;
     }
     if (onPreviewSeek) onPreviewSeek(seconds);
+}
+
+/**
+ * Load a specific file on TP-7
+ * @param {string} folder - Folder name ("recordings" or "library")
+ * @param {string} filename - File name (e.g. "2026-02-05_174950_000.wav")
+ */
+export async function tp7LoadFile(folder, filename) {
+    if (!state.characteristic) return;
+    log(`Loading: ${folder}/${filename}`);
+    await bleSend(frame(cmd(CMD.LOAD_FILE, nextRid(), loadFileArgs(folder, filename))), 'LOAD_FILE');
 }
 
 /**

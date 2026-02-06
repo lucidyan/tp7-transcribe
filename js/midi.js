@@ -245,6 +245,17 @@ export function fileTransferPath(pathBytes) {
 }
 
 /**
+ * Build LOAD_FILE argument bytes from folder and filename strings
+ * @param {string} folder - Folder name (e.g. "recordings", "library")
+ * @param {string} filename - File name (e.g. "2026-02-05_174950_000.wav")
+ * @returns {number[]} Null-terminated folder + filename bytes
+ */
+export function loadFileArgs(folder, filename) {
+    const enc = new TextEncoder();
+    return [...enc.encode(folder), 0x00, ...enc.encode(filename), 0x00];
+}
+
+/**
  * Wrap SysEx message in BLE MIDI packet frame
  * @param {Uint8Array} sysex - SysEx message to wrap
  * @returns {Uint8Array} BLE MIDI packet
