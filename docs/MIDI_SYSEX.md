@@ -389,9 +389,10 @@ Send QUIT_FILE_TRANSFER, then STOP_SESSION.
 ### Audio Format
 
 - **Codec:** IMA/DVI ADPCM (4-bit)
-- **Sample rate:** 48000 Hz (transferred at this rate regardless of recording rate)
-- **Channels:** Mono per track
+- **Sample rate:** 16000 Hz mono (downsampled from 48/96kHz on device)
+- **Channels:** Mono per request — each REQUEST_AUDIO fetches one track. TP-7 "tracks" are stereo pairs on disk but transferred as mono ADPCM.
 - **Compression:** ~4:1 ratio
+- **Multi-track:** Files can have 1-6 tracks (see `numTracks` in TRACK_EVENT). To get all tracks, issue separate REQUEST_AUDIO calls for track 0 through numTracks-1.
 
 ### ADPCM Decoding
 
