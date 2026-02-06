@@ -339,7 +339,23 @@ function updateProviderMeta(provider) {
 export function displaySavedTranscription(data) {
     state.transcriptionText = data.text || '';
     state.words = data.words || [];
-    elements.transcriptionEl.textContent = state.transcriptionText || 'No transcription available';
+
+    elements.transcriptionEl.innerHTML = '';
+    if (state.words.length > 0) {
+        state.words.forEach((item, i) => {
+            const span = document.createElement('span');
+            span.className = 'word';
+            span.textContent = (item.text || item.word || '').trim() + ' ';
+            span.dataset.index = i;
+            span.dataset.start = item.start;
+            span.addEventListener('click', () => {
+                if (onWordSeek) onWordSeek(item.start);
+            });
+            elements.transcriptionEl.appendChild(span);
+        });
+    } else {
+        elements.transcriptionEl.textContent = state.transcriptionText || 'No transcription available';
+    }
     elements.resultSection.classList.remove('hidden');
     if (data.provider) {
         updateProviderMeta(data.provider);
