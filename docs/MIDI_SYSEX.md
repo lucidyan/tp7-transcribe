@@ -181,7 +181,7 @@ These commands are wrapped with `0x7F` before the command byte to indicate they 
 | Command | Hex | Description |
 |---------|-----|-------------|
 | PLAYBACK_STATE | 0x4E | Response: playback status (0=stopped, 1=playing) |
-| RECORDING_STATE | 0x4F | Response: recording status (0=idle, 1=recording) |
+| RECORDING_STATE | 0x4F | Response (receive-only): recording status (0=idle, 1=recording). Recording can only be started/stopped on the device itself. |
 | START_PLAYBACK | 0x50 | Begin playback at current position |
 | STOP_PLAYBACK | 0x51 | Stop/pause playback |
 
@@ -193,11 +193,11 @@ These commands are wrapped with `0x7F` before the command byte to indicate they 
 
 #### Map Playback (Cue/Loop)
 
-| Command | Hex | Description |
-|---------|-----|-------------|
-| SET_PLAYBACK_MAP | 0x53 | Define playback segments (possibly for cue points or loops) |
-| START_MAP_PLAYBACK | 0x54 | Start playback using defined map |
-| DISABLE_MAP_PLAYBACK | 0x55 | Return to normal playback |
+| Command | Hex | Description                                        |
+|---------|-----|----------------------------------------------------|
+| SET_PLAYBACK_MAP | 0x53 | Define playback segments (possibly for cue points) |
+| START_MAP_PLAYBACK | 0x54 | Start playback using defined map                   |
+| DISABLE_MAP_PLAYBACK | 0x55 | Return to normal playback                          |
 
 ---
 
@@ -408,7 +408,7 @@ Standard IMA/DVI ADPCM algorithm:
 
 ### Known Limitations
 
-- Map playback commands (0x53-0x55) are defined but not fully tested
+- Map playback commands (0x53-0x55) return error status 0x01 on firmware 1.1.11
 - MUTE_TRACKS (0x52) format is not documented
 
 ### Connection Tips

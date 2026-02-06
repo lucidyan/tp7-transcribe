@@ -130,6 +130,25 @@ function handleMidiPacket(data) {
             if (val !== null) {
                 state.tp7Recording = (val === 1);
                 log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
+                elements.tp7RecBtn.classList.toggle('active', state.tp7Recording);
+                if (state.tp7Recording) {
+                    // Reset player state for new recording
+                    if (state.tp7Playing) {
+                        state.tp7Playing = false;
+                        elements.tp7PlayBtn.textContent = '▶';
+                        if (onPreviewPause) onPreviewPause();
+                    }
+                    state.tp7CurrentPosition = 0;
+                    state.tp7FileDuration = 0;
+                    elements.tp7Current.textContent = '0:00';
+                    elements.tp7Duration.textContent = 'REC';
+                    elements.tp7Seek.value = 0;
+                    elements.tp7Seek.disabled = true;
+                    elements.tp7StopBtn.disabled = true;
+                } else {
+                    elements.tp7Seek.disabled = false;
+                    elements.tp7StopBtn.disabled = false;
+                }
             }
             return;
         }
@@ -233,6 +252,12 @@ function handlePositionEvent(data, cmdIdx) {
     const ms = decodeInlineMsbLE32(msbByte, posBytes);
     const seconds = ms / 1000;
     state.tp7CurrentPosition = seconds;
+
+    if (state.tp7Recording) {
+        // During recording, show live recording time
+        elements.tp7Current.textContent = formatTime(seconds);
+        return;
+    }
 
     // Estimate duration if unknown (file was already playing when we connected)
     if (state.tp7FileDuration <= 0 && seconds > 1) {
@@ -352,6 +377,7 @@ export function onDisconnected() {
     state.tp7Playing = false;
     state.tp7Recording = false;
     elements.tp7PlayBtn.textContent = '▶';
+    elements.tp7RecBtn.classList.remove('active');
     if (onPreviewPause) onPreviewPause();
     if (elements.deviceInfoSection) elements.deviceInfoSection.classList.add('hidden');
 
