@@ -6,7 +6,7 @@ import { frame, cmd, nextRid, requestAudioArgs, fileTransferPath } from './midi.
 import { decodeADPCM, createWavBlob } from './adpcm.js';
 import { elements, log, debugLog, formatTime, sleep } from './ui.js';
 import { state, resetPackets } from './state.js';
-import { updateButtonStates } from './ble.js';
+import { updateButtonStates, tp7Pause } from './ble.js';
 
 const POLL_INTERVAL_MS = 500;
 const MAX_POLLS = 600;          // 600 * 500ms = 5 minutes max transfer time
@@ -71,8 +71,16 @@ export async function transferAudio() {
  * Handle transfer button click
  */
 export async function runTransfer() {
+    if (state.tp7Playing) await tp7Pause();
+
+    // Freeze all controls during transfer
     elements.transferBtn.disabled = true;
     elements.transferBtn.textContent = 'Transferring...';
+    elements.tp7PlayBtn.disabled = true;
+    elements.tp7StopBtn.disabled = true;
+    elements.tp7Seek.disabled = true;
+    elements.transcribeBtn.disabled = true;
+    if (elements.previewBtn) elements.previewBtn.disabled = true;
 
     // Force UI repaint
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -83,18 +91,22 @@ export async function runTransfer() {
         state.transferredFilename = state.currentFilename;
         state.lastWavBlob = createWavBlob(samples);
 
-        // Enable preview button
         if (elements.previewBtn) {
             elements.previewBtn.disabled = false;
             log('Preview enabled');
         }
 
         log(`Transfer complete`, 'success');
-        updateButtonStates();
 
     } catch (err) {
         log(`Transfer error: ${err.message}`, 'error');
         elements.transferBtn.disabled = false;
         elements.transferBtn.textContent = 'Transfer';
     }
+
+    // Unfreeze controls
+    elements.tp7PlayBtn.disabled = false;
+    elements.tp7StopBtn.disabled = false;
+    elements.tp7Seek.disabled = false;
+    updateButtonStates();
 }

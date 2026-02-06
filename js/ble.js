@@ -194,7 +194,7 @@ function handleTrackEvent(data, cmdIdx) {
         state.pathBytes = rawBytes.slice(folderStart);
     }
 
-    const filename = folder + '/' + file.replace('.wav', '');
+    const filename = folder + '/' + file;
 
     if (state.currentFilename && state.currentFilename !== filename) {
         resetTrackState();
@@ -346,20 +346,25 @@ export function onDisconnected() {
     elements.statusText.textContent = 'Disconnected';
     elements.connectBtn.classList.remove('hidden');
     elements.disconnectBtn.classList.add('hidden');
-    elements.trackSection.classList.add('hidden');
     elements.transferBtn.disabled = true;
     elements.transcribeBtn.disabled = !state.transferredSamples;
     state.characteristic = null;
     state.tp7Playing = false;
     state.tp7Recording = false;
-    state.tp7Mode = null;
-    state.tp7SampleRate = 0;
-    state.tp7NumFrames = 0;
-    state.tp7NumTracks = 0;
-    state.tp7RecordDate = null;
     elements.tp7PlayBtn.textContent = '▶';
-    if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
+    if (onPreviewPause) onPreviewPause();
     if (elements.deviceInfoSection) elements.deviceInfoSection.classList.add('hidden');
+
+    // Keep track section, metadata, and filename visible if we have transferred audio
+    if (!state.transferredSamples) {
+        elements.trackSection.classList.add('hidden');
+        state.tp7Mode = null;
+        state.tp7SampleRate = 0;
+        state.tp7NumFrames = 0;
+        state.tp7NumTracks = 0;
+        state.tp7RecordDate = null;
+        if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
+    }
 }
 
 /**
@@ -408,24 +413,24 @@ export function disconnect() {
 }
 
 /**
- * Start playback on TP-7
+ * Start playback on TP-7 (or preview-only when disconnected)
  */
 export async function tp7Play() {
-    if (!state.characteristic) return;
-    log('TP-7: Play');
-    await bleSend(frame(cmd(CMD.START_PLAYBACK, nextRid())), 'START_PLAYBACK');
+    if (state.characteristic) {
+        await bleSend(frame(cmd(CMD.START_PLAYBACK, nextRid())), 'START_PLAYBACK');
+    }
     state.tp7Playing = true;
     elements.tp7PlayBtn.textContent = '⏸';
     if (onPreviewPlay) onPreviewPlay();
 }
 
 /**
- * Pause playback on TP-7
+ * Pause playback on TP-7 (or preview-only when disconnected)
  */
 export async function tp7Pause() {
-    if (!state.characteristic) return;
-    log('TP-7: Pause');
-    await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    if (state.characteristic) {
+        await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    }
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
@@ -435,18 +440,21 @@ export async function tp7Pause() {
  * Stop playback and reset position on TP-7
  */
 export async function tp7Stop() {
-    if (!state.characteristic) return;
-    log('TP-7: Stop');
-    await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    if (state.characteristic) {
+        await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    }
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
 
-    await sleep(DELAY_STOP_BEFORE_SEEK_MS);
-    await tp7SeekTo(0);
+    if (state.characteristic) {
+        await sleep(DELAY_STOP_BEFORE_SEEK_MS);
+        await tp7SeekTo(0);
+    }
     state.tp7CurrentPosition = 0;
     elements.tp7Current.textContent = '0:00';
     elements.tp7Seek.value = 0;
+    if (onPreviewSeek) onPreviewSeek(0);
 }
 
 /**

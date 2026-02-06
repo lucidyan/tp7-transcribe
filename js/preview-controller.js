@@ -1,7 +1,7 @@
 // Preview Playback + Transcript Highlight Controller
 // ================================================
 
-import { elements, log } from './ui.js';
+import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 
 export function initPreviewController() {
@@ -9,6 +9,19 @@ export function initPreviewController() {
     let previewBlobUrl = null;
     let previewEnabled = false;
     let lastActiveWordIndex = -1;
+
+    function onTimeUpdate() {
+        if (!previewAudio || state.characteristic) return;
+        const seconds = previewAudio.currentTime;
+        state.tp7CurrentPosition = seconds;
+        if (!state.sliderDragging) {
+            elements.tp7Current.textContent = formatTime(seconds);
+            if (state.tp7FileDuration > 0) {
+                elements.tp7Seek.value = Math.min(100, (seconds / state.tp7FileDuration) * 100);
+            }
+        }
+        updateWordHighlight(seconds);
+    }
 
     function ensurePreviewAudio() {
         if (!state.lastWavBlob) return false;
@@ -21,9 +34,12 @@ export function initPreviewController() {
             previewBlobUrl = URL.createObjectURL(state.lastWavBlob);
             previewAudio = new Audio(previewBlobUrl);
             previewAudio.onended = () => {
+                state.tp7Playing = false;
+                elements.tp7PlayBtn.textContent = '▶';
                 elements.previewBtn.textContent = '🔇';
                 elements.previewBtn.classList.remove('playing');
             };
+            previewAudio.ontimeupdate = onTimeUpdate;
         }
 
         return true;
@@ -57,7 +73,7 @@ export function initPreviewController() {
     }
 
     function syncPreviewPlay() {
-        if (previewEnabled && ensurePreviewAudio()) {
+        if ((previewEnabled || !state.characteristic) && ensurePreviewAudio()) {
             previewAudio.currentTime = state.tp7CurrentPosition;
             previewAudio.play();
         }
@@ -70,7 +86,7 @@ export function initPreviewController() {
     }
 
     function syncPreviewSeek(seconds) {
-        if (previewEnabled && previewAudio) {
+        if ((previewEnabled || !state.characteristic) && previewAudio) {
             previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
         }
     }
