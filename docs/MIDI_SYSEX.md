@@ -247,8 +247,15 @@ Sent by device when a file is loaded. Contains complete file metadata.
 | 13 | 1 | hour | Recording hour (0-23) |
 | 14 | 1 | minute | Recording minute (0-59) |
 | 15 | 1 | second | Recording second (0-59) |
-| 16+ | var | folder | Folder name, null-terminated |
+| 16+ | var | folder | Folder name, null-terminated. Indicates device mode. |
 | ... | var | filename | File name, null-terminated |
+
+**Folders** (determines active mode):
+
+| Folder | Mode | Description |
+|--------|------|-------------|
+| `recordings` | Recording | Memos and multitrack recordings made on device |
+| `library` | Library | External audio files loaded via MTP/computer |
 
 **Calculate duration:** `numFrames / sampleRate` = seconds
 
