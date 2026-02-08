@@ -101,6 +101,7 @@
     get lastRequest() { return lastRequest; },
     get allRequests() { return allRequests; },
     get defaultResponse() { return defaultResponse; },
+    __originalFetch: originalFetch,
 
     /** Configure an error response for URLs matching pattern */
     setError(pattern, status, text) {

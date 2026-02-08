@@ -201,3 +201,104 @@ def setup_transferred_state(page):
         // Store samples and blob globally for the transcribe handler to find
         window.__transferResult = helper;
     }""")
+
+
+# ===========================================================================
+# Real-device helpers (used when TP7_REAL=1)
+# ===========================================================================
+
+def connect_device_real(context, page, timeout=60000, retries=5):
+    """Click Connect and auto-select TP-7 via CDP DeviceAccess.
+
+    The callback only STORES device info; the MAIN thread calls selectPrompt.
+    This avoids the sync deadlock that kills the BLE picker when cdp.send()
+    is called from inside an event callback.
+    """
+    import sys
+
+    for attempt in range(1, retries + 1):
+        cdp = context.new_cdp_session(page)
+        cdp.send("DeviceAccess.enable")
+
+        # Callback stores device info — does NOT call cdp.send()
+        prompt_info = {}
+
+        def on_prompt(params):
+            devices = params.get("devices", [])
+            tp7 = next((d for d in devices if "TP-7" in d.get("name", "")), None)
+            if tp7:
+                prompt_info["request_id"] = params["id"]
+                prompt_info["device_id"] = tp7["id"]
+
+        cdp.on("DeviceAccess.deviceRequestPrompted", on_prompt)
+
+        try:
+            print(f"\n>>> BLE connect attempt {attempt}/{retries} — "
+                  f"ensure TP-7 BT is enabled! (timeout: {timeout // 1000}s)",
+                  file=sys.stderr, flush=True)
+            page.click("#connect-btn")
+
+            # Poll until CDP finds the TP-7, then select from MAIN thread
+            poll_ms = 500
+            polls = timeout // poll_ms
+            for i in range(polls):
+                if prompt_info:
+                    print(f">>> TP-7 found! Selecting device {prompt_info['device_id']}...",
+                          file=sys.stderr, flush=True)
+                    result = cdp.send("DeviceAccess.selectPrompt", {
+                        "id": prompt_info["request_id"],
+                        "deviceId": prompt_info["device_id"],
+                    })
+                    print(f">>> selectPrompt result: {result}", file=sys.stderr, flush=True)
+                    break
+                page.wait_for_timeout(poll_ms)  # Yields to Playwright event loop
+            else:
+                raise TimeoutError("TP-7 not found in BLE scan")
+
+            # Check app log after select
+            page.wait_for_timeout(2000)
+            log = page.evaluate("document.getElementById('log')?.textContent || ''")
+            print(f">>> App log after select: {log[:200]}", file=sys.stderr, flush=True)
+
+            # Wait for app to finish connecting (GATT, greeting, etc.)
+            page.wait_for_function(
+                "() => document.getElementById('status-text')?.textContent.includes('Connected')",
+                timeout=60000,
+            )
+            print(f">>> Connected!", file=sys.stderr, flush=True)
+            return cdp
+        except Exception as e:
+            try:
+                cdp.detach()
+            except Exception:
+                pass
+            if attempt == retries:
+                print(f">>> All {retries} attempts failed.",
+                      file=sys.stderr, flush=True)
+                raise
+            print(f">>> Attempt {attempt} failed ({e.__class__.__name__}), "
+                  f"retrying in 3s...",
+                  file=sys.stderr, flush=True)
+            time.sleep(3)
+            page.reload(wait_until="networkidle")
+            page.wait_for_function(
+                "() => document.getElementById('log')?.textContent.includes('Ready')",
+                timeout=15000,
+            )
+
+
+def wait_for_track_event(page, timeout=60000):
+    """Wait for #filename to have non-empty text (user navigates TP-7 to a track)."""
+    page.wait_for_function(
+        "() => { const el = document.getElementById('filename'); return el && el.textContent.trim().length > 0; }",
+        timeout=timeout,
+    )
+
+
+def wait_for_real_transfer(page, timeout=120000):
+    """Click transfer and wait for 'Transfer complete' (real ADPCM transfer is slow)."""
+    page.click("#transfer-btn")
+    page.wait_for_function(
+        "() => document.getElementById('log')?.textContent.includes('Transfer complete')",
+        timeout=timeout,
+    )

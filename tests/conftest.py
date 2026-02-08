@@ -1,5 +1,6 @@
 """Core test fixtures for TP-7 Transcriber test suite."""
 
+import os
 import subprocess
 import time
 import pathlib
@@ -12,6 +13,22 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_URL = "https://localhost:8443"
 MOCK_DIR = pathlib.Path(__file__).resolve().parent / "mocks"
+
+
+# ---------------------------------------------------------------------------
+# Marker registration + auto-skip for real-device tests
+# ---------------------------------------------------------------------------
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_device: requires physical TP-7 via BLE")
+
+
+def pytest_collection_modifyitems(config, items):
+    if not os.environ.get("TP7_REAL"):
+        skip_real = pytest.mark.skip(reason="TP7_REAL not set")
+        for item in items:
+            if "real_device" in item.keywords:
+                item.add_marker(skip_real)
 
 
 # ---------------------------------------------------------------------------
@@ -54,10 +71,17 @@ def server():
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
-def browser_instance(server):
-    """Launch Chromium with self-signed cert flags."""
+def _playwright(server):
+    """Shared Playwright instance for all browser fixtures."""
     pw = sync_playwright().start()
-    browser = pw.chromium.launch(
+    yield pw
+    pw.stop()
+
+
+@pytest.fixture(scope="session")
+def browser_instance(_playwright):
+    """Launch Chromium with self-signed cert flags."""
+    browser = _playwright.chromium.launch(
         headless=True,
         args=[
             "--ignore-certificate-errors",
@@ -68,7 +92,6 @@ def browser_instance(server):
     )
     yield browser
     browser.close()
-    pw.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -130,13 +153,18 @@ def page_no_ble(context):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
-def clear_storage(page):
+def clear_storage(request):
     """Clear localStorage after each test to prevent cross-contamination."""
     yield
-    try:
-        page.evaluate("localStorage.clear()")
-    except Exception:
-        pass  # page may already be closed
+    # Find whichever page fixture was used in this test
+    for name in ("real_page", "page"):
+        pg = request.fixturenames and request.node.funcargs.get(name)
+        if pg:
+            try:
+                pg.evaluate("localStorage.clear()")
+            except Exception:
+                pass
+            break
 
 
 # ---------------------------------------------------------------------------
@@ -244,3 +272,93 @@ def page_with_transcriptions(page):
         timeout=10000,
     )
     return page
+
+
+# ===========================================================================
+# Real-device fixtures (only instantiated when TP7_REAL=1)
+# ===========================================================================
+
+@pytest.fixture(scope="session")
+def is_real_mode():
+    """True when TP7_REAL env var is set."""
+    return bool(os.environ.get("TP7_REAL"))
+
+
+REAL_PROFILE_DIR = str(ROOT / ".chromium-profile-real")
+
+
+@pytest.fixture(scope="session")
+def real_browser_context(_playwright, is_real_mode):
+    """Persistent-profile Chromium with WebBluetooth enabled.
+
+    Uses launch_persistent_context so BLE pairing bonds are cached across runs.
+    Session-scoped, only created when TP7_REAL=1.
+    """
+    if not is_real_mode:
+        pytest.skip("TP7_REAL not set")
+
+    headless = bool(os.environ.get("TP7_HEADLESS"))
+
+    ctx = _playwright.chromium.launch_persistent_context(
+        REAL_PROFILE_DIR,
+        headless=headless,
+        args=[
+            "--ignore-certificate-errors",
+            "--allow-insecure-localhost",
+            "--disable-web-security",
+            "--autoplay-policy=no-user-gesture-required",
+            "--enable-features=WebBluetooth",
+        ],
+        permissions=["clipboard-read", "clipboard-write"],
+        ignore_https_errors=True,
+    )
+    yield ctx
+    ctx.close()
+
+
+@pytest.fixture(scope="session")
+def real_page(real_browser_context):
+    """Session-scoped page with fetch+audio mocks, navigated to app."""
+    pg = real_browser_context.new_page()
+
+    # Inject fetch + audio mocks only (real BLE)
+    pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
+
+    pg.goto(APP_URL, wait_until="networkidle")
+    pg.wait_for_function(
+        "() => document.getElementById('log')?.textContent.includes('Ready')",
+        timeout=15000,
+    )
+
+    yield pg
+
+
+@pytest.fixture(scope="session")
+def real_connected_page(real_browser_context, real_page):
+    """Session-scoped page connected to TP-7 via CDP auto-select.
+
+    Creates a fresh CDP session per connection attempt to avoid stale sessions.
+    One BLE connection shared across all tests.
+    """
+    import sys
+    from tests.helpers import connect_device_real, wait_for_track_event
+
+    wait_secs = int(os.environ.get("TP7_WAIT", "10"))
+    print("\n" + "=" * 60, file=sys.stderr, flush=True)
+    print(f"  Enable Bluetooth on your TP-7 ({wait_secs}s countdown)...", file=sys.stderr, flush=True)
+    print("=" * 60, file=sys.stderr, flush=True)
+    for remaining in range(wait_secs, 0, -1):
+        print(f"  {remaining}s...", file=sys.stderr, end="\r", flush=True)
+        time.sleep(1)
+    print("  Connecting now!                ", file=sys.stderr, flush=True)
+
+    cdp = connect_device_real(real_browser_context, real_page)
+    wait_for_track_event(real_page)
+
+    yield real_page
+
+    try:
+        cdp.detach()
+    except Exception:
+        pass

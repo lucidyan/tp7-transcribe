@@ -18,3 +18,6 @@ Thumbs.db
 # Temp
 *.log
 *.tmp
+
+# Test persistent browser profile
+.chromium-profile-real/
