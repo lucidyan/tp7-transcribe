@@ -1,16 +1,16 @@
 // BLE Connection and TP-7 Communication
 // ======================================
 
-import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, TE_CMD, SYSEX, BLE_MIDI, ADPCM, TRACK_EVT } from './constants.js';
+import { TE_CUSTOM_SERVICE, TE_CHARACTERISTIC, CMD, PKT, ADPCM } from './lib/constants.js';
 import {
-    midi7bitUnpack, readUint32LE, frame, cmd, cmdWithMsb, greeting, nextRid,
-    isProductCmd, isDataByte, readFirstDataByte, collectDataBytes,
-    decodeInlineMsbLE32, encodeInlineMsbLE32, extractDataBytes, isSysexHeader,
-    loadFileArgs
-} from './midi.js';
-import { elements, log, debugLog, formatTime, sleep } from './ui.js';
+    frame, cmd, cmdWithMsb, greeting, nextRid,
+    encodeInlineMsbLE32, loadFileArgs
+} from './lib/midi.js';
+import { parsePacket } from './lib/protocol.js';
+import { elements, log, debugLog, formatTime, sleep, updateAudioToggles } from './ui.js';
 import { state } from './state.js';
-import { registerSeenFile } from './storage.js';
+import { registerSeenFile, loadTranscriptions } from './storage.js';
+import { displaySavedTranscription } from './transcribe.js';
 
 const LOG_INITIAL_PACKETS = 3;
 const PROGRESS_LOG_INTERVAL = 200;
@@ -35,12 +35,33 @@ async function bleSend(packet, label) {
     await state.characteristic.writeValueWithoutResponse(packet);
 }
 
+/**
+ * Send a SysEx message over the active transport.
+ * BLE wraps it in a BLE-MIDI packet frame; USB MIDI sends the raw SysEx.
+ * @param {Uint8Array} sysex - Complete SysEx message (F0..F7)
+ * @param {string} [label] - Optional label for debug
+ */
+export async function sendSysex(sysex, label) {
+    if (state.transport === 'usb') {
+        debugLog('TX', sysex, label);
+        state.usbOutput.send(Array.from(sysex));
+        return;
+    }
+    await bleSend(frame(sysex), label);
+}
+
 // Preview sync functions - will be set by main.js
 let onPreviewPlay = null;
 let onPreviewPause = null;
 let onPreviewSeek = null;
 let onPreviewReset = null;
 let onPositionUpdate = null;
+let onFileListRefresh = null;
+let intentionalDisconnect = false;
+let reconnecting = false;
+let reconnectToken = 0;
+
+export function setFileListRefreshCallback(fn) { onFileListRefresh = fn; }
 
 export function setPreviewCallbacks(play, pause, seek, reset, position) {
     onPreviewPlay = play;
@@ -50,33 +71,82 @@ export function setPreviewCallbacks(play, pause, seek, reset, position) {
     onPositionUpdate = position;
 }
 
+function cancelReconnect() {
+    reconnectToken++;
+}
+
+function reconnectWasCancelled(token) {
+    return token !== reconnectToken;
+}
+
+function setConnectButtonAvailable(available) {
+    elements.connectBtn.disabled = !available;
+    elements.connectBtn.classList.toggle('hidden', !available);
+}
+
 
 
 
 /**
  * Handle incoming BLE notification
+ * Delegates parsing to lib/protocol.js, applies results to DOM/state here.
  * @param {Event} event - BLE characteristic value changed event
  */
 export function handleNotification(event) {
-    const data = new Uint8Array(event.target.value.buffer);
-    const pktType = data[0];
-    const payload = data.slice(1);
+    handleIncoming(new Uint8Array(event.target.value.buffer));
+}
 
-    // Debug log all incoming packets (skip DATA_CONT to avoid flooding)
-    if (pktType !== PKT.DATA_CONT) {
+/**
+ * Apply an incoming packet (BLE notification or USB MIDI message) to state/DOM.
+ * Transport-agnostic: USB callers reshape raw SysEx via wrapMidiMessage() first.
+ * @param {Uint8Array} data - Packet shaped like a BLE MIDI notification
+ */
+export function handleIncoming(data) {
+    const evt = parsePacket(data);
+
+    // Debug log incoming packets, but skip audio data to avoid flooding
+    // (BLE sends it as DATA_CONT; USB as AUDIO_DATA → parsed type 'audio_block').
+    if (data[0] !== PKT.DATA_CONT && evt?.type !== 'audio_block') {
         debugLog('RX', data);
     }
 
-    if (pktType === PKT.DATA_FIRST) {
-        state.packets.push({ type: PKT.DATA_FIRST, payload });
-        if (state.packets.length <= LOG_INITIAL_PACKETS) log(`DATA_FIRST: ${payload.length}b`);
+    if (!evt) return;
 
-    } else if (pktType === PKT.DATA_CONT) {
-        state.packets.push({ type: PKT.DATA_CONT, payload });
-        if (state.packets.length % PROGRESS_LOG_INTERVAL === 0) logTransferProgress();
-
-    } else if (pktType === PKT.MIDI) {
-        handleMidiPacket(data);
+    switch (evt.type) {
+        case 'data_first':
+            state.packets.push({ type: PKT.DATA_FIRST, payload: evt.payload });
+            if (state.packets.length <= LOG_INITIAL_PACKETS) log(`DATA_FIRST: ${evt.payload.length}b`);
+            break;
+        case 'data_cont':
+            state.packets.push({ type: PKT.DATA_CONT, payload: evt.payload });
+            if (state.packets.length % PROGRESS_LOG_INTERVAL === 0) logTransferProgress();
+            break;
+        case 'audio_block':
+            // USB MIDI: each AUDIO_DATA SysEx is a self-contained ADPCM block.
+            state.packets.push({ type: 'audio_block', payload: evt.payload });
+            if (state.packets.length % PROGRESS_LOG_INTERVAL === 0) logTransferProgress();
+            break;
+        case 'track_event':
+            applyTrackEvent(evt);
+            break;
+        case 'position':
+            applyPositionEvent(evt);
+            break;
+        case 'playback_state':
+            applyPlaybackState(evt);
+            break;
+        case 'session_active':
+            log(`Session: ${evt.active ? 'active' : 'inactive'}`);
+            break;
+        case 'recording_state':
+            applyRecordingState(evt);
+            break;
+        case 'audio_complete':
+            log('Audio transfer complete signal received');
+            break;
+        case 'greeting':
+            applyGreeting(evt);
+            break;
     }
 }
 
@@ -92,131 +162,32 @@ function logTransferProgress() {
     log(`Transfer: ${pctStr}(${kb}KB)`);
 }
 
-/**
- * Route incoming MIDI packet to the appropriate handler
- * MIDI packets contain product-specific commands wrapped in 0x7F
- */
-function handleMidiPacket(data) {
-    // Scan for command byte inside the packet (skip BLE header, leave tail margin)
-    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - BLE_MIDI.MIN_CMD_TAIL; i++) {
-        const command = data[i];
-
-        if (command === CMD.TRACK_EVENT && isProductCmd(data, i)) {
-            handleTrackEvent(data, i);
-            return;
-        }
-        if (command === CMD.POSITION_EVENT && isProductCmd(data, i)) {
-            handlePositionEvent(data, i);
-            return;
-        }
-        if (command === CMD.PLAYBACK_STATE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) {
-                state.tp7Playing = (val === 1);
-                elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
-                log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
-                if (state.tp7Playing) {
-                    if (onPreviewPlay) onPreviewPlay();
-                } else {
-                    if (onPreviewPause) onPreviewPause();
-                }
-            }
-            return;
-        }
-        if (command === CMD.SESSION_ACTIVE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) log(`Session: ${val === 1 ? 'active' : 'inactive'}`);
-            return;
-        }
-        if (command === CMD.RECORDING_STATE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) {
-                state.tp7Recording = (val === 1);
-                log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
-                elements.tp7RecBtn.classList.toggle('active', state.tp7Recording);
-                if (state.tp7Recording) {
-                    // Reset player state for new recording
-                    if (state.tp7Playing) {
-                        state.tp7Playing = false;
-                        elements.tp7PlayBtn.textContent = '▶';
-                        if (onPreviewPause) onPreviewPause();
-                    }
-                    state.tp7CurrentPosition = 0;
-                    state.tp7FileDuration = 0;
-                    elements.tp7Current.textContent = '0:00';
-                    elements.tp7Duration.textContent = 'REC';
-                    elements.tp7Seek.value = 0;
-                    elements.tp7Seek.disabled = true;
-                    elements.tp7StopBtn.disabled = true;
-                } else {
-                    elements.tp7Seek.disabled = false;
-                    elements.tp7StopBtn.disabled = false;
-                }
-            }
-            return;
-        }
-        if (command === CMD.AUDIO_COMPLETE) {
-            log('Audio transfer complete signal received');
-            return;
-        }
-    }
-
-    // Check for GREETING response (top-level TE command, not wrapped in 0x7F)
-    handleGreetingResponse(data);
-}
-
-/** Parse TRACK_EVENT: file metadata (sample rate, duration, date, filename) */
-function handleTrackEvent(data, cmdIdx) {
-    const msbIdx = cmdIdx - 1;
-    if (!isDataByte(data[msbIdx])) return;
-
-    const packed = extractDataBytes(data, msbIdx);
-    const unpacked = midi7bitUnpack(packed);
-    if (unpacked.length < TRACK_EVT.MIN_SIZE || unpacked[0] !== CMD.TRACK_EVENT) return;
-
-    // Metadata
-    state.tp7SampleRate = readUint32LE(unpacked, TRACK_EVT.SAMPLE_RATE);
-    state.tp7NumFrames = readUint32LE(unpacked, TRACK_EVT.NUM_FRAMES);
-    state.tp7NumTracks = unpacked[TRACK_EVT.NUM_TRACKS];
-    state.tp7FileDuration = state.tp7SampleRate > 0 ? state.tp7NumFrames / state.tp7SampleRate : 0;
-
-    const d = TRACK_EVT.DATE;
-    state.tp7RecordDate = new Date(
-        TRACK_EVT.FAT_YEAR_OFFSET + unpacked[d], unpacked[d + 1], unpacked[d + 2],
-        unpacked[d + 3], unpacked[d + 4], unpacked[d + 5]
-    );
+/** Apply parsed TRACK_EVENT to state and DOM */
+function applyTrackEvent(evt) {
+    state.tp7SampleRate = evt.sampleRate;
+    state.tp7NumFrames = evt.numFrames;
+    state.tp7NumTracks = evt.numTracks;
+    state.tp7FileDuration = evt.duration;
+    state.tp7RecordDate = evt.date;
 
     if (state.tp7FileDuration > 0) {
         elements.tp7Duration.textContent = formatTime(state.tp7FileDuration);
     }
     updateTrackMeta();
 
-    // Folder + filename from unpacked bytes (no 7-bit encoding artifacts)
-    const pathParts = new TextDecoder()
-        .decode(new Uint8Array(unpacked.slice(TRACK_EVT.MIN_SIZE)))
-        .split('\0').filter(Boolean);
-    if (pathParts.length < 2) return;
-
-    const folder = pathParts[0];
-    const file = pathParts[pathParts.length - 1];
-
     // Detect mode from folder
-    if (folder === 'recordings' || folder === 'library') {
-        if (state.tp7Mode !== folder) {
-            state.tp7Mode = folder;
-            log(`Mode: ${folder}`);
+    if (evt.folder === 'recordings' || evt.folder === 'library') {
+        if (state.tp7Mode !== evt.folder) {
+            state.tp7Mode = evt.folder;
+            log(`Mode: ${evt.folder}`);
         }
     }
 
-    // Raw path bytes for file transfer (7-bit encoding intact)
-    const rawBytes = extractDataBytes(data, cmdIdx + 1, false);
-    const rawStr = new TextDecoder().decode(new Uint8Array(rawBytes));
-    const folderStart = rawStr.indexOf(folder.slice(0, 5));
-    if (folderStart >= 0) {
-        state.pathBytes = rawBytes.slice(folderStart);
+    if (evt.pathBytes.length > 0) {
+        state.pathBytes = evt.pathBytes;
     }
 
-    const filename = folder + '/' + file;
+    const filename = evt.folder + '/' + evt.filename;
 
     if (state.currentFilename && state.currentFilename !== filename) {
         resetTrackState();
@@ -233,6 +204,16 @@ function handleTrackEvent(data, cmdIdx) {
     elements.filenameEl.textContent = filename;
     elements.trackSection.classList.remove('hidden');
     updateButtonStates();
+
+    // Auto-load saved transcription if available + refresh file list highlight
+    loadTranscriptions().then(all => {
+        if (state.currentFilename !== filename) return;
+        if (all[filename]?.text) {
+            displaySavedTranscription(all[filename]);
+            log(`Loaded saved transcription`);
+        }
+        if (onFileListRefresh) onFileListRefresh();
+    });
 }
 
 /** Reset state when user switches to a different track on TP-7 */
@@ -241,85 +222,123 @@ function resetTrackState() {
     state.transferredFilename = null;
     state.lastWavBlob = null;
     state.words = [];
-    if (elements.previewBtn) {
-        elements.previewBtn.disabled = true;
-        elements.previewBtn.textContent = '🔇';
-        elements.previewBtn.classList.remove('playing');
-    }
+    elements.downloadBtn.disabled = true;
+    state.previewEnabled = false;
+    state.tp7DeviceMuted = false;
+    updateAudioToggles();
     if (elements.resultSection) elements.resultSection.classList.add('hidden');
     if (elements.tp7Words) elements.tp7Words.innerHTML = '';
     if (onPreviewReset) onPreviewReset();
     log('Track changed, preview reset');
 }
 
-/** Parse POSITION_EVENT: current playback position in milliseconds */
-function handlePositionEvent(data, cmdIdx) {
-    const msbByte = data[cmdIdx - 1];
-    const posBytes = collectDataBytes(data, cmdIdx, 4);
-    if (posBytes.length < 4) return;
-
-    const ms = decodeInlineMsbLE32(msbByte, posBytes);
-    const seconds = ms / 1000;
-    state.tp7CurrentPosition = seconds;
+/** Apply parsed POSITION_EVENT to state and DOM */
+function applyPositionEvent(evt) {
+    // Note: we do NOT bail when muted — position events carry the ring's scrub/hold,
+    // which must still steer the browser preview (see preview-controller syncPosition).
+    state.tp7CurrentPosition = evt.seconds;
 
     if (state.tp7Recording) {
-        // During recording, show live recording time
-        elements.tp7Current.textContent = formatTime(seconds);
+        elements.tp7Current.textContent = formatTime(evt.seconds);
         return;
     }
 
     // Estimate duration if unknown (file was already playing when we connected)
-    if (state.tp7FileDuration <= 0 && seconds > 1) {
-        state.tp7FileDuration = seconds + DURATION_ESTIMATE_PADDING_SEC;
+    if (state.tp7FileDuration <= 0 && evt.seconds > 1) {
+        state.tp7FileDuration = evt.seconds + DURATION_ESTIMATE_PADDING_SEC;
         elements.tp7Duration.textContent = '~' + formatTime(state.tp7FileDuration);
     }
 
     if (!state.sliderDragging) {
-        elements.tp7Current.textContent = formatTime(seconds);
+        elements.tp7Current.textContent = formatTime(evt.seconds);
         if (state.tp7FileDuration > 0) {
-            const pct = Math.min(100, (seconds / state.tp7FileDuration) * 100);
+            const pct = Math.min(100, (evt.seconds / state.tp7FileDuration) * 100);
             elements.tp7Seek.value = pct;
         }
     }
 
-    if (onPositionUpdate) onPositionUpdate(seconds);
+    if (onPositionUpdate) onPositionUpdate(evt.seconds);
 }
 
-/** Parse GREETING response: device info as semicolon-delimited key:value pairs */
-function handleGreetingResponse(data) {
-    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - SYSEX.MIN_MSG_SIZE; i++) {
-        if (isSysexHeader(data, i) && data[i + SYSEX.CMD_OFFSET] === TE_CMD.GREETING) {
-            const infoBytes = extractDataBytes(data, i + SYSEX.GREETING_DATA_OFFSET)
-                .filter(b => b !== 0);
-            if (infoBytes.length === 0) break;
+/** Apply parsed PLAYBACK_STATE to state and DOM */
+function applyPlaybackState(evt) {
+    // Muted: ignore the device's own play/stop (incl. our mute STOP) — preview is the player.
+    if (state.tp7DeviceMuted) return;
+    state.tp7Playing = evt.playing;
+    elements.tp7PlayBtn.textContent = state.tp7Playing ? '⏸' : '▶';
+    log(`TP-7: ${state.tp7Playing ? 'Playing' : 'Stopped'}`);
+    if (state.tp7Playing) {
+        if (onPreviewPlay) onPreviewPlay();
+    } else {
+        if (onPreviewPause) onPreviewPause();
+    }
+}
 
-            const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
-            const info = {};
-            infoStr.split(';').forEach(pair => {
-                const [key, val] = pair.split(':');
-                if (key && val) info[key.trim()] = val.trim();
-            });
-
-            const parts = [];
-            if (info.product) parts.push(`product: ${info.product}`);
-            if (info.sw_version) parts.push(`fw: ${info.sw_version}`);
-            if (info.os_version && info.os_version !== info.sw_version) parts.push(`os: ${info.os_version}`);
-            if (info.mode) parts.push(`mode: ${info.mode}`);
-            if (info.sku) parts.push(`sku: ${info.sku}`);
-            if (elements.deviceInfoEl && parts.length > 0) {
-                elements.deviceInfoEl.textContent = parts.join(' · ');
-                elements.deviceInfoSection.classList.remove('hidden');
-            }
-            break;
+/** Apply parsed RECORDING_STATE to state and DOM */
+function applyRecordingState(evt) {
+    state.tp7Recording = evt.recording;
+    log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
+    elements.tp7RecBtn.classList.toggle('active', state.tp7Recording);
+    if (state.tp7Recording) {
+        if (state.tp7Playing) {
+            state.tp7Playing = false;
+            elements.tp7PlayBtn.textContent = '▶';
+            if (onPreviewPause) onPreviewPause();
         }
+        state.tp7CurrentPosition = 0;
+        state.tp7FileDuration = 0;
+        elements.tp7Current.textContent = '0:00';
+        elements.tp7Duration.textContent = 'REC';
+        elements.tp7Seek.value = 0;
+        elements.tp7Seek.disabled = true;
+        elements.tp7StopBtn.disabled = true;
+    } else {
+        elements.tp7Seek.disabled = false;
+        elements.tp7StopBtn.disabled = false;
+    }
+}
+
+/** Apply parsed GREETING response to DOM */
+function applyGreeting(evt) {
+    const info = evt.info;
+    const parts = [];
+    if (info.product) parts.push(`product: ${info.product}`);
+    if (info.sw_version) parts.push(`fw: ${info.sw_version}`);
+    if (info.os_version && info.os_version !== info.sw_version) parts.push(`os: ${info.os_version}`);
+    if (info.mode) parts.push(`mode: ${info.mode}`);
+    if (info.sku) parts.push(`sku: ${info.sku}`);
+    if (elements.deviceInfoEl && parts.length > 0) {
+        elements.deviceInfoEl.textContent = parts.join(' · ');
+        elements.deviceInfoSection.classList.remove('hidden');
     }
 }
 
 
 /**
+ * Apply the "connected" UI state. Shared by BLE connect() and USB connectUsb().
+ * @param {string} name - Device name to show in the status line
+ * @param {string} transportLabel - Human-readable transport label
+ */
+export function applyConnectedUI(name, transportLabel = 'Bluetooth') {
+    log(`Connected to ${name}`, 'success');
+    elements.statusEl.classList.add('connected');
+    elements.statusText.textContent = `Connected via ${transportLabel}: ${name}`;
+    setConnectButtonAvailable(false);
+    elements.connectBtn.disabled = false;
+    elements.disconnectBtn.classList.remove('hidden');
+    elements.trackSection.classList.remove('hidden');
+    if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = false;
+    if (elements.browserSection) elements.browserSection.classList.remove('hidden');
+}
+
+/**
  * Connect to TP-7 device via BLE
  */
 export async function connect() {
+    cancelReconnect();
+    intentionalDisconnect = false;
+    state.transport = 'ble';
+    setConnectButtonAvailable(false);
     try {
         log('Scanning for TP-7...');
         state.bleDevice = await navigator.bluetooth.requestDevice({
@@ -327,6 +346,7 @@ export async function connect() {
             optionalServices: [TE_CUSTOM_SERVICE]
         });
 
+        state.bleDevice.removeEventListener('gattserverdisconnected', onDisconnected);
         state.bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
 
         log('Connecting...');
@@ -336,16 +356,10 @@ export async function connect() {
         state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
 
         await state.characteristic.startNotifications();
+        state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
         state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
 
-        log(`Connected to ${state.bleDevice.name}`, 'success');
-        elements.statusEl.classList.add('connected');
-        elements.statusText.textContent = `Connected: ${state.bleDevice.name}`;
-        elements.connectBtn.classList.add('hidden');
-        elements.disconnectBtn.classList.remove('hidden');
-        elements.trackSection.classList.remove('hidden');
-        if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = false;
-        if (elements.browserSection) elements.browserSection.classList.remove('hidden');
+        applyConnectedUI(state.bleDevice.name);
 
         await sleep(DELAY_AFTER_CONNECT_MS);
 
@@ -370,10 +384,9 @@ export async function connect() {
     } catch (err) {
         console.error('Connect error:', err);
         log(`Error: ${err?.message || String(err)}`, 'error');
+        setConnectButtonAvailable(true);
     }
 }
-
-let intentionalDisconnect = false;
 
 /**
  * Handle BLE disconnection
@@ -382,7 +395,6 @@ export function onDisconnected() {
     log('Disconnected');
     elements.statusEl.classList.remove('connected');
     elements.statusText.textContent = 'Disconnected';
-    elements.connectBtn.classList.remove('hidden');
     elements.disconnectBtn.classList.add('hidden');
     elements.transferBtn.disabled = true;
     elements.transcribeBtn.disabled = !state.transferredSamples;
@@ -406,8 +418,12 @@ export function onDisconnected() {
         if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
     }
 
+    state.pathBytes = null;
+
     // Auto-reconnect if disconnect was not intentional
-    if (!intentionalDisconnect && state.bleDevice) {
+    const shouldReconnect = state.transport === 'ble' && !intentionalDisconnect && state.bleDevice;
+    setConnectButtonAvailable(!shouldReconnect);
+    if (shouldReconnect && !reconnecting) {
         attemptReconnect();
     }
     intentionalDisconnect = false;
@@ -417,44 +433,53 @@ export function onDisconnected() {
  * Attempt to reconnect to previously paired device
  */
 async function attemptReconnect() {
-    for (let i = 1; i <= MAX_RECONNECT_ATTEMPTS; i++) {
-        log(`Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`);
-        elements.statusText.textContent = `Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`;
-        await sleep(RECONNECT_DELAY_MS);
+    if (reconnecting) return;
+    reconnecting = true;
+    const token = reconnectToken;
+    setConnectButtonAvailable(false);
+    try {
+        for (let i = 1; i <= MAX_RECONNECT_ATTEMPTS; i++) {
+            log(`Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`);
+            elements.statusText.textContent = `Reconnecting (${i}/${MAX_RECONNECT_ATTEMPTS})...`;
+            await sleep(RECONNECT_DELAY_MS);
 
-        if (!state.bleDevice || intentionalDisconnect) return;
+            if (reconnectWasCancelled(token) || !state.bleDevice || intentionalDisconnect) return;
 
-        try {
-            const server = await state.bleDevice.gatt.connect();
-            const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
-            state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
+            try {
+                const server = await state.bleDevice.gatt.connect();
+                if (reconnectWasCancelled(token)) return;
+                const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
+                state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
 
-            await state.characteristic.startNotifications();
-            state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
+                await state.characteristic.startNotifications();
+                if (reconnectWasCancelled(token)) return;
+                state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
+                state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
 
-            log(`Reconnected to ${state.bleDevice.name}`, 'success');
-            elements.statusEl.classList.add('connected');
-            elements.statusText.textContent = `Connected: ${state.bleDevice.name}`;
-            elements.connectBtn.classList.add('hidden');
-            elements.disconnectBtn.classList.remove('hidden');
-            elements.trackSection.classList.remove('hidden');
-            if (elements.transcribeAllBtn) elements.transcribeAllBtn.disabled = false;
-            if (elements.browserSection) elements.browserSection.classList.remove('hidden');
+                log(`Reconnected to ${state.bleDevice.name}`, 'success');
+                applyConnectedUI(state.bleDevice.name, 'Bluetooth');
 
-            await sleep(DELAY_AFTER_CONNECT_MS);
-            await bleSend(frame(greeting(nextRid())), 'GREETING');
-            await sleep(DELAY_AFTER_GREETING_MS);
-            await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
-            await sleep(DELAY_SESSION_INIT_MS);
+                await sleep(DELAY_AFTER_CONNECT_MS);
+                if (reconnectWasCancelled(token)) return;
+                await bleSend(frame(greeting(nextRid())), 'GREETING');
+                await sleep(DELAY_AFTER_GREETING_MS);
+                if (reconnectWasCancelled(token)) return;
+                await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
+                await sleep(DELAY_SESSION_INIT_MS);
+                if (reconnectWasCancelled(token)) return;
 
-            if (state.pathBytes) updateButtonStates();
-            return;
-        } catch (err) {
-            log(`Reconnect attempt ${i} failed: ${err.message}`, 'error');
+                if (state.pathBytes) updateButtonStates();
+                return;
+            } catch (err) {
+                log(`Reconnect attempt ${i} failed: ${err.message}`, 'error');
+            }
         }
+        log('Auto-reconnect failed. Click Connect to retry.', 'error');
+        elements.statusText.textContent = 'Disconnected';
+        setConnectButtonAvailable(true);
+    } finally {
+        reconnecting = false;
     }
-    log('Auto-reconnect failed. Click Connect to retry.', 'error');
-    elements.statusText.textContent = 'Disconnected';
 }
 
 /**
@@ -497,18 +522,36 @@ export function updateButtonStates() {
  * Disconnect from TP-7 device
  */
 export function disconnect() {
+    if (state.transport === 'usb') {
+        teardownUsb();
+        onDisconnected();  // bleDevice is null in USB mode → no auto-reconnect, just UI reset
+        return;
+    }
     intentionalDisconnect = true;
     if (state.bleDevice && state.bleDevice.gatt.connected) {
         state.bleDevice.gatt.disconnect();
+    } else {
+        intentionalDisconnect = false;
     }
+}
+
+/** Tear down a USB MIDI session: drop the input listener and clear transport state. */
+function teardownUsb() {
+    if (state.usbInput) state.usbInput.onmidimessage = null;
+    state.usbInput = null;
+    state.usbOutput = null;
+    state.characteristic = null;
+    state.transport = null;
 }
 
 /**
  * Start playback on TP-7 (or preview-only when disconnected)
  */
 export async function tp7Play() {
-    if (state.characteristic) {
-        await bleSend(frame(cmd(CMD.START_PLAYBACK, nextRid())), 'START_PLAYBACK');
+    // When the player is muted we don't drive the device at all — it stays silent
+    // and the browser preview is the sole player.
+    if (state.characteristic && !state.tp7DeviceMuted) {
+        await sendSysex(cmd(CMD.START_PLAYBACK, nextRid()), 'START_PLAYBACK');
     }
     state.tp7Playing = true;
     elements.tp7PlayBtn.textContent = '⏸';
@@ -519,8 +562,8 @@ export async function tp7Play() {
  * Pause playback on TP-7 (or preview-only when disconnected)
  */
 export async function tp7Pause() {
-    if (state.characteristic) {
-        await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    if (state.characteristic && !state.tp7DeviceMuted) {
+        await sendSysex(cmd(CMD.STOP_PLAYBACK, nextRid()), 'STOP_PLAYBACK');
     }
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
@@ -531,14 +574,14 @@ export async function tp7Pause() {
  * Stop playback and reset position on TP-7
  */
 export async function tp7Stop() {
-    if (state.characteristic) {
-        await bleSend(frame(cmd(CMD.STOP_PLAYBACK, nextRid())), 'STOP_PLAYBACK');
+    if (state.characteristic && !state.tp7DeviceMuted) {
+        await sendSysex(cmd(CMD.STOP_PLAYBACK, nextRid()), 'STOP_PLAYBACK');
     }
     state.tp7Playing = false;
     elements.tp7PlayBtn.textContent = '▶';
     if (onPreviewPause) onPreviewPause();
 
-    if (state.characteristic) {
+    if (state.characteristic && !state.tp7DeviceMuted) {
         await sleep(DELAY_STOP_BEFORE_SEEK_MS);
         await tp7SeekTo(0);
     }
@@ -553,10 +596,11 @@ export async function tp7Stop() {
  * @param {number} seconds - Position in seconds
  */
 export async function tp7SeekTo(seconds) {
-    if (!state.characteristic) return;
-    const { msb, args } = encodeInlineMsbLE32(Math.floor(seconds * 1000));
-    log(`Seek: ${formatTime(seconds)}`);
-    await bleSend(frame(cmdWithMsb(CMD.SET_POSITION, nextRid(), msb, args)), 'SET_POSITION');
+    if (state.characteristic && !state.tp7DeviceMuted) {
+        const { msb, args } = encodeInlineMsbLE32(Math.floor(seconds * 1000));
+        log(`Seek: ${formatTime(seconds)}`);
+        await sendSysex(cmdWithMsb(CMD.SET_POSITION, nextRid(), msb, args), 'SET_POSITION');
+    }
 
     state.tp7CurrentPosition = seconds;
     elements.tp7Current.textContent = formatTime(seconds);
@@ -567,6 +611,33 @@ export async function tp7SeekTo(seconds) {
 }
 
 /**
+ * Mute/unmute the TP-7's own playback (the "player").
+ *
+ * The MUTE_TRACKS command's payload is undocumented and doesn't silence normal
+ * single-file playback, so we mute reliably instead: while muted we never drive
+ * device playback (Play/Pause/Stop/Seek skip the device — see those functions and
+ * applyPlaybackState/applyPositionEvent), and the browser preview is the player.
+ * Muting mid-playback stops the device immediately so it goes silent.
+ * @param {boolean} muted - true to silence the device, false to restore
+ */
+export async function tp7MuteDevice(muted) {
+    state.tp7DeviceMuted = muted;
+    log(`TP-7 player ${muted ? 'muted' : 'unmuted'}`);
+    updateAudioToggles();
+
+    if (!state.characteristic || !state.tp7Playing) return;
+
+    if (muted) {
+        // Silence the device now but keep our transport "playing" (preview continues).
+        await sendSysex(cmd(CMD.STOP_PLAYBACK, nextRid()), 'STOP_PLAYBACK');
+    } else {
+        // Resume the device from wherever the preview is now.
+        await tp7SeekTo(state.tp7CurrentPosition);
+        await sendSysex(cmd(CMD.START_PLAYBACK, nextRid()), 'START_PLAYBACK');
+    }
+}
+
+/**
  * Load a specific file on TP-7
  * @param {string} folder - Folder name ("recordings" or "library")
  * @param {string} filename - File name (e.g. "2026-02-05_174950_000.wav")
@@ -574,39 +645,5 @@ export async function tp7SeekTo(seconds) {
 export async function tp7LoadFile(folder, filename) {
     if (!state.characteristic) return;
     log(`Loading: ${folder}/${filename}`);
-    await bleSend(frame(cmd(CMD.LOAD_FILE, nextRid(), loadFileArgs(folder, filename))), 'LOAD_FILE');
-}
-
-/**
- * Refresh track info from TP-7
- */
-export async function refreshTrack() {
-    if (!state.characteristic) return;
-
-    state.pathBytes = null;
-    state.currentFilename = null;
-    elements.filenameEl.textContent = '-';
-    state.tp7FileDuration = 0;
-    state.tp7NumFrames = 0;
-    state.tp7SampleRate = 0;
-    state.tp7NumTracks = 0;
-    state.tp7RecordDate = null;
-    state.tp7CurrentPosition = 0;
-    elements.tp7Duration.textContent = '--:--';
-    elements.tp7Current.textContent = '0:00';
-    elements.tp7Seek.value = 0;
-    elements.transferBtn.disabled = true;
-    if (elements.trackMetaEl) elements.trackMetaEl.textContent = '';
-
-    log('Refreshing...');
-    await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
-
-    await sleep(DELAY_SESSION_INIT_MS);
-
-    if (state.pathBytes) {
-        updateButtonStates();
-        log('Refreshed', 'success');
-    } else {
-        log('No file detected', 'error');
-    }
+    await sendSysex(cmd(CMD.LOAD_FILE, nextRid(), loadFileArgs(folder, filename)), 'LOAD_FILE');
 }

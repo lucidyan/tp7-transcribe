@@ -14,60 +14,94 @@ import { INDEX_TABLE, STEP_TABLE, PKT } from './constants.js';
  * @param {Packet[]} packets - Array of received data packets
  * @returns {number[]} Normalized PCM samples (16-bit signed)
  */
-const DATA_FIRST_HEADER_SIZE = 5;
+const OFFSET_HEADER_SIZE = 4;  // each logical AUDIO_DATA message starts with a 4-byte LE sample offset
+const ADPCM_HEADER_SIZE = 3;   // block header: predictor int16 (big-endian) + step index byte
 const MAX_STEP_INDEX = 88;
 const INT16_MIN = -32768;
 const INT16_MAX = 32767;
 const UINT16_SIGNED_THRESHOLD = 32768;
-const ADPCM_HEADER_SIZE = 3; // 2 bytes predictor + 1 byte step index
 const TARGET_RMS = 2000;
 
-export function decodeADPCM(packets) {
-    // Concatenate all audio payloads (DATA_FIRST has a 5-byte header to skip)
-    const audioData = [];
-    for (const pkt of packets) {
-        const payloadStart = pkt.type === PKT.DATA_FIRST ? DATA_FIRST_HEADER_SIZE : 0;
-        for (let i = payloadStart; i < pkt.payload.length; i++) {
-            audioData.push(pkt.payload[i]);
-        }
-    }
-
-    // Skip leading zero padding
-    let offset = 0;
-    while (offset < audioData.length && audioData[offset] === 0) offset++;
-
-    // Read ADPCM header: initial predictor (signed int16 LE) + step index
-    let predictor = audioData[offset] | (audioData[offset + 1] << 8);
+/**
+ * Decode one self-contained DVI/IMA ADPCM block, appending samples to `out`.
+ *
+ * Layout is byte-for-byte the device's native decoder (reference output,
+ * verified identical on hardware): a 3-byte header — predictor as a signed int16
+ * BIG-ENDIAN, then the step index — followed by 4-bit nibbles, two samples per
+ * byte, HIGH nibble first.
+ * @param {Uint8Array|number[]} buf
+ * @param {number} start - index of the block's predictor byte
+ * @param {number[]} out - decoded samples are appended here
+ */
+export function decodeAdpcmBlock(buf, start, out) {
+    let predictor = (buf[start] << 8) | buf[start + 1];   // big-endian, as the device encodes it
     if (predictor >= UINT16_SIGNED_THRESHOLD) predictor -= 2 * UINT16_SIGNED_THRESHOLD;
-    let stepIndex = Math.min(MAX_STEP_INDEX, Math.max(0, audioData[offset + 2]));
+    let stepIndex = Math.min(MAX_STEP_INDEX, Math.max(0, buf[start + 2]));
     let step = STEP_TABLE[stepIndex];
 
-    // Decode 4-bit ADPCM nibbles (high nibble first per byte)
-    const samples = [];
-    for (let i = offset + ADPCM_HEADER_SIZE; i < audioData.length; i++) {
-        const byte = audioData[i];
+    for (let i = start + ADPCM_HEADER_SIZE; i < buf.length; i++) {
+        const byte = buf[i];
         const highNibble = (byte >> 4) & 0xF;
         const lowNibble = byte & 0xF;
-
         for (const nibble of [highNibble, lowNibble]) {
             stepIndex = Math.max(0, Math.min(MAX_STEP_INDEX, stepIndex + INDEX_TABLE[nibble]));
             let diff = step >> 3;
             if (nibble & 4) diff += step;
             if (nibble & 2) diff += step >> 1;
             if (nibble & 1) diff += step >> 2;
-            const sign = (nibble & 8) ? -1 : 1;
-            predictor = Math.max(INT16_MIN, Math.min(INT16_MAX, predictor + sign * diff));
+            predictor = Math.max(INT16_MIN, Math.min(INT16_MAX, predictor + (nibble & 8 ? -diff : diff)));
             step = STEP_TABLE[stepIndex];
-            samples.push(predictor);
+            out.push(predictor);
         }
     }
+}
 
-    // Normalize: remove DC offset, then scale to target RMS
+/** Remove DC offset, then scale to TARGET_RMS. */
+function normalizeSamples(samples) {
+    if (samples.length === 0) return samples;
     const mean = samples.reduce((sum, s) => sum + s, 0) / samples.length;
     const centered = samples.map(s => s - mean);
-    const rms = Math.sqrt(centered.reduce((sum, s) => sum + s * s, 0) / centered.length);
+    const rms = Math.sqrt(centered.reduce((sum, s) => sum + s * s, 0) / centered.length) || 1;
     const scale = TARGET_RMS / rms;
     return centered.map(s => Math.max(INT16_MIN, Math.min(INT16_MAX, Math.round(s * scale))));
+}
+
+/**
+ * Decode received TP-7 audio packets to normalized 16-bit PCM samples.
+ *
+ * Transport-agnostic. The device sends a sequence of logical AUDIO_DATA messages,
+ * each one `[4-byte sample offset][independent ADPCM block]`. The block carries its
+ * own predictor/step header, so each is decoded with fresh codec state — matching the
+ * device's native per-block decode. The transports differ only in framing:
+ *   - USB MIDI: each message arrives as one AUDIO_DATA SysEx → an 'audio_block' packet.
+ *   - BLE: a message is split across one DATA_FIRST (start) + N DATA_CONT (continue) packets.
+ * @param {{type: string|number, payload: Uint8Array}[]} packets
+ * @returns {number[]} Normalized PCM samples (16-bit signed)
+ */
+export function decodeADPCM(packets) {
+    const samples = [];
+    let current = null;
+    const flush = () => {
+        if (current && current.length >= OFFSET_HEADER_SIZE + ADPCM_HEADER_SIZE) {
+            decodeAdpcmBlock(current, OFFSET_HEADER_SIZE, samples);
+        }
+        current = null;
+    };
+
+    for (const pkt of packets) {
+        if (pkt.type === 'audio_block') {            // USB: one complete message per SysEx
+            current = pkt.payload;
+            flush();
+        } else if (pkt.type === PKT.DATA_FIRST) {    // BLE: first fragment of a new message
+            flush();
+            current = [...pkt.payload];
+        } else if (pkt.type === PKT.DATA_CONT && current) {  // BLE: continuation fragment
+            for (const b of pkt.payload) current.push(b);
+        }
+    }
+    flush();
+
+    return normalizeSamples(samples);
 }
 
 /**

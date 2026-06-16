@@ -62,11 +62,21 @@ def test_log_shows_ready(page):
     assert "Ready. Connect to TP-7 to begin." in log_text
 
 
-def test_ble_warning_hidden_with_bluetooth(page):
-    """BLE warning hidden when BLE mock is active."""
-    assert has_class(page, "#ble-warning", "hidden")
+def test_transport_defaults_to_bluetooth(page):
+    assert page.evaluate("document.getElementById('transport-select').value") == "ble"
 
 
-def test_ble_warning_shown_without_bluetooth(page_no_ble):
-    """BLE warning visible when no bluetooth API."""
-    assert not has_class(page_no_ble, "#ble-warning", "hidden")
+def test_transport_warning_hidden_when_both_available(page):
+    assert has_class(page, "#transport-warning", "hidden")
+
+
+def test_transport_warning_shown_without_bluetooth(page_no_ble):
+    assert not has_class(page_no_ble, "#transport-warning", "hidden")
+    assert "Bluetooth unavailable" in get_element_text(page_no_ble, "#transport-warning")
+    assert page_no_ble.evaluate("document.getElementById('transport-select').value") == "usb"
+
+
+def test_usb_option_disabled_without_web_midi(page_no_midi):
+    assert not has_class(page_no_midi, "#transport-warning", "hidden")
+    assert "USB MIDI unavailable" in get_element_text(page_no_midi, "#transport-warning")
+    assert page_no_midi.evaluate("document.querySelector('#transport-select option[value=\"usb\"]').disabled")

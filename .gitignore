@@ -1,5 +1,7 @@
 # Keys (sensitive)
 key.pem
+cert.pem
+*.pem.bak
 .env
 
 # IDE
@@ -10,6 +12,7 @@ key.pem
 __pycache__/
 *.pyc
 .venv/
+venv/
 
 # OS
 .DS_Store
@@ -18,6 +21,7 @@ Thumbs.db
 # Temp
 *.log
 *.tmp
+RELEASE-REVIEW.md
 
 # Test persistent browser profile
 .chromium-profile-real/

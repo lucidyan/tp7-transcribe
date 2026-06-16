@@ -6,7 +6,8 @@
 
 import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, setPreviewCallbacks } from './ble.js';
+import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback } from './ble.js';
+import { connectUsb } from './usb-midi.js';
 import { transcribe, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer } from './transfer.js';
 import { createProviderSettingsController } from './provider-settings.js';
@@ -21,7 +22,10 @@ function bindStaticEvents(providerSettingsController) {
         elements.settingsBlock.classList.toggle('collapsed');
     });
 
-    elements.connectBtn.addEventListener('click', connect);
+    elements.connectBtn.addEventListener('click', () => {
+        const transport = elements.transportSelect?.value || 'ble';
+        return transport === 'usb' ? connectUsb() : connect();
+    });
     elements.disconnectBtn.addEventListener('click', disconnect);
     elements.transferBtn.addEventListener('click', runTransfer);
     elements.transcribeBtn.addEventListener('click', createTranscribeHandler(providerSettingsController));
@@ -37,6 +41,7 @@ function bindStaticEvents(providerSettingsController) {
     });
 
     elements.tp7StopBtn.addEventListener('click', tp7Stop);
+    elements.deviceMuteBtn.addEventListener('click', () => tp7MuteDevice(!state.tp7DeviceMuted));
     elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly'));
     elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly'));
 
@@ -46,14 +51,57 @@ function bindStaticEvents(providerSettingsController) {
     elements.importFile.addEventListener('change', async (e) => {
         if (e.target.files[0]) {
             try {
-                await importTranscriptions(e.target.files[0]);
-                refreshFileList();
-                log('Transcriptions imported', 'success');
+                const fileText = await e.target.files[0].text();
+                const imported = JSON.parse(fileText);
+                if (!isPlainObject(imported)) {
+                    throw new Error('Import file must contain an object');
+                }
+                const existing = await loadTranscriptions();
+                const conflicts = Object.keys(imported).filter(k => existing[k]);
+                const newCount = Object.keys(imported).length - conflicts.length;
+
+                if (conflicts.length === 0) {
+                    // No conflicts — import directly
+                    const result = await importTranscriptions(imported, new Map());
+                    refreshFileList();
+                    log(`Imported: ${result.added} new, ${result.replaced} replaced, ${result.skipped} skipped`, 'success');
+                } else {
+                    // Show conflict resolution modal
+                    showImportConflictModal(imported, existing, conflicts, newCount);
+                }
             } catch (err) {
                 log(`Import error: ${err.message}`, 'error');
             }
             e.target.value = '';
         }
+    });
+
+    // Import conflict modal buttons
+    elements.importKeepAll.addEventListener('click', () => {
+        elements.conflictList.querySelectorAll('.conflict-card').forEach(card => {
+            setConflictChoice(card, 'keep');
+        });
+    });
+    elements.importReplaceAll.addEventListener('click', () => {
+        elements.conflictList.querySelectorAll('.conflict-card').forEach(card => {
+            setConflictChoice(card, 'replace');
+        });
+    });
+    elements.importConfirm.addEventListener('click', async () => {
+        const modal = elements.importConflictModal;
+        const imported = modal._importData;
+        const decisions = new Map();
+        modal.querySelectorAll('.conflict-card').forEach(card => {
+            decisions.set(card.dataset.filename, card.dataset.choice || 'keep');
+        });
+        try {
+            const result = await importTranscriptions(imported, decisions);
+            refreshFileList();
+            log(`Imported: ${result.added} new, ${result.replaced} replaced, ${result.skipped} skipped`, 'success');
+        } catch (err) {
+            log(`Import error: ${err.message}`, 'error');
+        }
+        closeImportModal(modal);
     });
 
     // Transcribe All
@@ -86,7 +134,7 @@ function createTranscribeHandler(providerSettingsController) {
         let tick = 0;
         const timer = setInterval(() => {
             const elapsed = Math.floor((Date.now() - startTime) / 1000);
-            elements.transcribeBtn.textContent = `${elapsed}s${dots[tick++ % 3]}`;
+            elements.transcribeBtn.textContent = `Transcribing ${elapsed}s${dots[tick++ % 3]}`;
         }, 500);
 
         await sleep(0);
@@ -108,12 +156,188 @@ function createTranscribeHandler(providerSettingsController) {
     };
 }
 
+function isPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function createTextElement(tagName, className, text) {
+    const el = document.createElement(tagName);
+    if (className) el.className = className;
+    el.textContent = text;
+    return el;
+}
+
+function showImportConflictModal(imported, existing, conflicts, newCount) {
+    const modal = elements.importConflictModal;
+    modal._importData = imported;
+
+    elements.importSummary.innerHTML = '';
+    elements.importSummary.appendChild(createTextElement(
+        'div',
+        'conflict-summary',
+        `${newCount} new file${newCount !== 1 ? 's' : ''} will be added. ` +
+            `${conflicts.length} file${conflicts.length !== 1 ? 's have' : ' has'} conflicts:`
+    ));
+
+    elements.conflictList.innerHTML = '';
+    for (const filename of conflicts) {
+        const ex = existing[filename];
+        const im = imported[filename];
+        const card = document.createElement('div');
+        card.className = 'conflict-card';
+        card.dataset.filename = filename;
+        card.dataset.choice = 'keep';
+
+        const exDate = ex.transcribedAt ? new Date(ex.transcribedAt).toLocaleDateString() : '—';
+        const imDate = im.transcribedAt ? new Date(im.transcribedAt).toLocaleDateString() : '—';
+        const exProvider = (ex.provider && ex.provider.name) || (typeof ex.provider === 'string' ? ex.provider : '—');
+        const imProvider = (im.provider && im.provider.name) || (typeof im.provider === 'string' ? im.provider : '—');
+        const exPreview = ex.text || '(empty)';
+        const imPreview = im.text || '(empty)';
+
+        card.appendChild(createTextElement('div', 'conflict-header', filename.replace(/^recordings\//, '')));
+
+        const sides = document.createElement('div');
+        sides.className = 'conflict-sides';
+
+        const keepSide = document.createElement('div');
+        keepSide.className = 'conflict-side chosen';
+        keepSide.dataset.side = 'keep';
+        keepSide.append(
+            createTextElement('div', 'side-label', 'Existing'),
+            createTextElement('div', 'meta', `${exDate} · ${exProvider}`),
+            createTextElement('div', 'preview', exPreview)
+        );
+
+        const replaceSide = document.createElement('div');
+        replaceSide.className = 'conflict-side';
+        replaceSide.dataset.side = 'replace';
+        replaceSide.append(
+            createTextElement('div', 'side-label', 'Imported'),
+            createTextElement('div', 'meta', `${imDate} · ${imProvider}`),
+            createTextElement('div', 'preview', imPreview)
+        );
+
+        sides.append(keepSide, replaceSide);
+        card.appendChild(sides);
+
+        const actions = document.createElement('div');
+        actions.className = 'conflict-actions';
+        const keepBtn = createTextElement('button', 'small-btn chosen', 'Keep');
+        keepBtn.dataset.action = 'keep';
+        const replaceBtn = createTextElement('button', 'small-btn', 'Replace');
+        replaceBtn.dataset.action = 'replace';
+        actions.append(keepBtn, replaceBtn);
+        card.appendChild(actions);
+
+        card.querySelectorAll('.conflict-actions button').forEach(btn => {
+            btn.addEventListener('click', () => setConflictChoice(card, btn.dataset.action));
+        });
+
+        elements.conflictList.appendChild(card);
+    }
+
+    modal.classList.add('active');
+    modal._savedScrollY = window.scrollY;
+    document.body.style.top = `-${window.scrollY}px`;
+    document.body.classList.add('modal-open');
+
+    // Block background page scroll on mobile
+    const content = modal.querySelector('.modal-content');
+    modal._blockTouch = (e) => e.preventDefault();
+    modal._lastTouchY = 0;
+    modal._trackTouchStart = (e) => { modal._lastTouchY = e.touches[0].clientY; };
+    modal._allowTouch = (e) => {
+        const touchY = e.touches[0].clientY;
+        const delta = modal._lastTouchY - touchY; // positive = scrolling down
+        modal._lastTouchY = touchY;
+        const { scrollTop, scrollHeight, clientHeight } = content;
+        const isScrollable = scrollHeight > clientHeight;
+        const atTop = scrollTop <= 0;
+        const atBottom = scrollTop + clientHeight >= scrollHeight - 1;
+        if (!isScrollable || (atTop && delta < 0) || (atBottom && delta > 0)) {
+            e.preventDefault();
+        }
+        e.stopPropagation();
+    };
+    modal.addEventListener('touchmove', modal._blockTouch, { passive: false });
+    content.addEventListener('touchstart', modal._trackTouchStart, { passive: true });
+    content.addEventListener('touchmove', modal._allowTouch, { passive: false });
+}
+
+function closeImportModal(modal) {
+    modal.classList.remove('active');
+    document.body.classList.remove('modal-open');
+    document.body.style.top = '';
+    window.scrollTo(0, modal._savedScrollY || 0);
+    // Remove touch listeners
+    if (modal._blockTouch) {
+        modal.removeEventListener('touchmove', modal._blockTouch);
+        const content = modal.querySelector('.modal-content');
+        content.removeEventListener('touchstart', modal._trackTouchStart);
+        content.removeEventListener('touchmove', modal._allowTouch);
+    }
+}
+
+function setConflictChoice(card, choice) {
+    card.dataset.choice = choice;
+    card.classList.add('resolved');
+    card.querySelectorAll('.conflict-actions button').forEach(btn => {
+        btn.classList.toggle('chosen', btn.dataset.action === choice);
+    });
+    card.querySelectorAll('.conflict-side').forEach(side => {
+        side.classList.toggle('chosen', side.dataset.side === choice);
+    });
+}
+
+function setTransportOptionState(value, available, reason) {
+    const option = elements.transportSelect?.querySelector(`option[value="${value}"]`);
+    if (!option) return;
+    option.disabled = !available;
+    option.title = available ? '' : reason;
+}
+
+function initTransportAvailability() {
+    const bluetoothAvailable = !!navigator.bluetooth;
+    const usbMidiAvailable = !!navigator.requestMIDIAccess;
+    const warnings = [];
+
+    setTransportOptionState(
+        'ble',
+        bluetoothAvailable,
+        'Web Bluetooth is unavailable in this browser.'
+    );
+    setTransportOptionState(
+        'usb',
+        usbMidiAvailable,
+        'Web MIDI is unavailable in this browser.'
+    );
+
+    if (!bluetoothAvailable && usbMidiAvailable) {
+        elements.transportSelect.value = 'usb';
+    } else {
+        elements.transportSelect.value = 'ble';
+    }
+
+    if (!bluetoothAvailable) {
+        warnings.push('Bluetooth unavailable; use USB MIDI in Chrome/Edge if your TP-7 is wired.');
+    }
+    if (!usbMidiAvailable) {
+        warnings.push('USB MIDI unavailable; use Bluetooth in a Web Bluetooth browser.');
+    }
+
+    if (elements.transportWarning && elements.transportWarningText) {
+        elements.transportWarning.classList.toggle('hidden', warnings.length === 0);
+        elements.transportWarningText.textContent = warnings.join(' ');
+    }
+
+    elements.connectBtn.disabled = !bluetoothAvailable && !usbMidiAvailable;
+    return { bluetoothAvailable, usbMidiAvailable };
+}
+
 async function initApp() {
     initElements();
-
-    if (!navigator.bluetooth) {
-        document.getElementById('ble-warning').classList.remove('hidden');
-    }
+    initTransportAvailability();
 
     const providerSettingsController = createProviderSettingsController();
     await providerSettingsController.init();
@@ -121,11 +345,12 @@ async function initApp() {
     bindStaticEvents(providerSettingsController);
 
     const preview = initPreviewController();
-    setPreviewCallbacks(preview.syncPlay, preview.syncPause, preview.syncSeek, preview.reset, preview.updateWordHighlight);
+    setPreviewCallbacks(preview.syncPlay, preview.syncPause, preview.syncSeek, preview.reset, preview.syncPosition);
     setWordSeekCallback(tp7SeekTo);
 
     initTp7SeekController(tp7SeekTo);
     initFileBrowser();
+    setFileListRefreshCallback(refreshFileList);
 
     // Show browser section if we have stored transcriptions
     const transcriptions = await loadTranscriptions();

@@ -1,10 +1,10 @@
 # TP-7 Transcriber
 
-Web app for transferring audio from Teenage Engineering TP-7 via BLE and transcribing with OpenAI Whisper.
+Web app for transferring audio from Teenage Engineering TP-7 via Bluetooth or USB MIDI and transcribing with ASR providers.
 
 ## Development Server
 
-BLE Web API requires HTTPS.
+Web Bluetooth and Web MIDI SysEx require HTTPS.
 
 ### Setup (one time)
 
@@ -29,4 +29,4 @@ https://localhost:8443 (accept self-signed cert warning)
 
 ## Protocol
 
-See [TP7_MIDI_PROTOCOL.md](TP7_MIDI_PROTOCOL.md) for BLE MIDI protocol specification.
+See [MIDI_SYSEX.md](MIDI_SYSEX.md) for the TP-7 SysEx protocol used over Bluetooth and USB MIDI.

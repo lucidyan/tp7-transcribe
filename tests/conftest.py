@@ -38,11 +38,14 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture(scope="session")
 def server():
     """Start serve.py and wait for port 8443."""
+    # DEVNULL, not PIPE: serve.py logs every request to stderr, and nothing here
+    # drains the pipe. At ~64KB (~43 tests' worth of requests) the pipe buffer
+    # fills, the server blocks on write, and the whole suite wedges on page.goto.
     proc = subprocess.Popen(
         ["python", str(ROOT / "serve.py")],
         cwd=str(ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     # Wait for server to be ready
     import urllib.request
@@ -111,11 +114,12 @@ def context(browser_instance):
 
 @pytest.fixture()
 def page(context):
-    """Page with all 3 mocks injected, navigated to app, waits for Ready."""
+    """Page with device/network/audio mocks injected, navigated to app."""
     pg = context.new_page()
 
     # Inject mocks before any page JS runs
     pg.add_init_script(path=str(MOCK_DIR / "ble_mock.js"))
+    pg.add_init_script(path=str(MOCK_DIR / "midi_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
 
@@ -132,13 +136,32 @@ def page(context):
 
 @pytest.fixture()
 def page_no_ble(context):
-    """Page WITHOUT BLE mock — tests the ble-warning banner."""
+    """Page WITHOUT Bluetooth but with USB MIDI available."""
     pg = context.new_page()
 
-    # Inject only fetch + audio mocks, explicitly remove bluetooth
+    # Inject MIDI + fetch + audio mocks, explicitly remove bluetooth
+    pg.add_init_script(path=str(MOCK_DIR / "midi_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
     pg.add_init_script(script='Object.defineProperty(navigator, "bluetooth", { value: undefined, writable: true, configurable: true });')
+
+    pg.goto(APP_URL, wait_until="networkidle")
+    pg.wait_for_function(
+        "() => document.getElementById('log')?.textContent.includes('Ready')",
+        timeout=10000,
+    )
+    yield pg
+
+
+@pytest.fixture()
+def page_no_midi(context):
+    """Page WITHOUT Web MIDI but with Bluetooth available."""
+    pg = context.new_page()
+
+    pg.add_init_script(path=str(MOCK_DIR / "ble_mock.js"))
+    pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
+    pg.add_init_script(script='Object.defineProperty(navigator, "requestMIDIAccess", { value: undefined, writable: true, configurable: true });')
 
     pg.goto(APP_URL, wait_until="networkidle")
     pg.wait_for_function(
@@ -177,44 +200,6 @@ def connected_page(page):
     from tests.helpers import connect_device, send_track_event
     connect_device(page)
     send_track_event(page)
-    return page
-
-
-@pytest.fixture()
-def transferred_page(connected_page):
-    """Page with a completed transfer (via fast helper)."""
-    connected_page.evaluate("""() => {
-        const helper = window.__testHelper.simulateTransferComplete();
-        // Inject into app state via a script that finds the module state
-        // We use a global bridge since ES modules aren't directly accessible
-        window.__transferredSamples = helper.samples;
-        window.__transferredBlob = helper.blob;
-    }""")
-    # Set the state by dispatching through the app's own transfer mechanism
-    # Use page.evaluate to reach into the module state
-    connected_page.evaluate("""() => {
-        // Access state through the import graph: main.js imports state.js
-        // We can't directly access ES module scope, so we use a workaround:
-        // The app stores transferredSamples on the state object which is used
-        // by the transcribe handler. We set up the DOM + trigger state changes.
-        const transferBtn = document.getElementById('transfer-btn');
-        const transcribeBtn = document.getElementById('transcribe-btn');
-        const previewBtn = document.getElementById('preview-btn');
-
-        transferBtn.textContent = 'Transferred';
-        transferBtn.disabled = true;
-        transcribeBtn.disabled = false;
-        if (previewBtn) previewBtn.disabled = false;
-    }""")
-    return connected_page
-
-
-@pytest.fixture()
-def transcribed_page(transferred_page, page):
-    """Page with a completed transcription."""
-    from tests.helpers import set_api_key, trigger_transcription
-    set_api_key(page)
-    trigger_transcription(page)
     return page
 
 

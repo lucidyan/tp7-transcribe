@@ -1,17 +1,32 @@
-// Encrypted Transcription Storage
-// ================================
+// Local Transcription Storage
+// ===========================
 
 import { encrypt, decrypt } from './crypto.js';
 
 const PASSPHRASE = location.origin + ':tp7-transcriptions';
 const STORAGE_KEY = 'tp7_transcriptions_enc';
 
+function isPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export async function loadTranscriptions() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    const json = await decrypt(raw, PASSPHRASE);
+    let json;
+    try {
+        json = await decrypt(raw, PASSPHRASE);
+    } catch (err) {
+        console.warn('Stored transcriptions could not be decrypted', err);
+        return {};
+    }
     if (!json) return {};
-    try { return JSON.parse(json); } catch { return {}; }
+    try {
+        const parsed = JSON.parse(json);
+        return isPlainObject(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
 }
 
 export async function saveTranscription(filename, data) {
@@ -50,11 +65,36 @@ export async function exportTranscriptions() {
     URL.revokeObjectURL(url);
 }
 
-export async function importTranscriptions(file) {
-    const text = await file.text();
-    const imported = JSON.parse(text);
+/**
+ * Import transcriptions from parsed data with a decisions map for conflicts.
+ * @param {Object} imported - Parsed JSON object of transcriptions to import
+ * @param {Map<string, 'keep'|'replace'>} decisions - Per-file conflict resolution decisions
+ * @returns {Promise<{added: number, replaced: number, skipped: number, total: number}>}
+ */
+export async function importTranscriptions(imported, decisions) {
+    if (!isPlainObject(imported)) {
+        throw new Error('Import file must contain an object');
+    }
     const all = await loadTranscriptions();
-    Object.assign(all, imported);
+    const keys = Object.keys(imported);
+    let added = 0, replaced = 0, skipped = 0;
+
+    for (const key of keys) {
+        if (!all[key]) {
+            all[key] = imported[key];
+            added++;
+        } else {
+            const decision = decisions.get(key);
+            if (decision === 'replace') {
+                all[key] = imported[key];
+                replaced++;
+            } else {
+                skipped++;
+            }
+        }
+    }
+
     const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
     localStorage.setItem(STORAGE_KEY, encrypted);
+    return { added, replaced, skipped, total: keys.length };
 }

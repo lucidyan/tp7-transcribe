@@ -14,9 +14,9 @@
             <div id="build-info" class="build-info"></div>
         </header>
 
-        <div id="ble-warning" class="warning-box hidden">
-            <strong>Web Bluetooth not supported.</strong><br>
-            Use Chrome/Edge on desktop or <a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055">Bluefy</a> on iOS.
+        <div id="transport-warning" class="warning-box hidden">
+            <strong>Transport availability</strong><br>
+            <span id="transport-warning-text"></span>
         </div>
 
         <div id="app">
@@ -29,6 +29,10 @@
                         <span id="status-text">Disconnected</span>
                     </div>
                     <div class="button-group">
+                        <select id="transport-select" aria-label="Connection transport">
+                            <option value="ble">Bluetooth</option>
+                            <option value="usb">USB MIDI</option>
+                        </select>
                         <button id="connect-btn" class="primary">Connect</button>
                         <button id="disconnect-btn" class="hidden">Disconnect</button>
                     </div>
@@ -52,7 +56,8 @@
                     <div class="track-info">
                         <div class="filename-row">
                             <span class="filename" id="filename">-</span>
-                            <button id="preview-btn" class="preview-btn" disabled title="Preview transferred audio">🔇</button>
+                            <button id="preview-btn" class="audio-toggle" disabled title="Browser preview audio"><span class="ico">🔇</span> Preview</button>
+                            <button id="device-mute-btn" class="audio-toggle" disabled title="TP-7 player audio"><span class="ico">🔊</span> TP-7</button>
                         </div>
                         <div class="track-meta" id="track-meta"></div>
                     </div>
@@ -85,7 +90,7 @@
                 <div class="result-header">
                     <h2>Transcription</h2>
                     <div class="result-actions">
-                        <button id="download-btn" class="small-btn">&#8595; WAV</button>
+                        <button id="download-btn" class="small-btn" disabled>&#8595; WAV</button>
                         <div class="split-btn">
                             <button id="copy-btn" class="split-main">Copy</button>
                             <button id="copy-arrow" class="split-arrow">&#9662;</button>
@@ -190,6 +195,20 @@
                     <div class="modal-actions">
                         <button class="small-btn" id="cancelAddProvider">Cancel</button>
                         <button class="small-btn primary" id="confirmAddProvider">Add</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Import Conflict Modal -->
+            <div class="modal" id="importConflictModal">
+                <div class="modal-content" style="max-width: 600px;">
+                    <div class="modal-title">Import Conflicts</div>
+                    <div id="import-summary"></div>
+                    <div id="conflict-list"></div>
+                    <div class="modal-actions">
+                        <button class="small-btn" id="importKeepAll">Keep All Existing</button>
+                        <button class="small-btn" id="importReplaceAll">Replace All</button>
+                        <button class="small-btn primary" id="importConfirm">Done</button>
                     </div>
                 </div>
             </div>

@@ -5,7 +5,8 @@ import ssl
 import os
 from datetime import datetime
 
-PORT = 8443
+HOST = os.environ.get('HOST', '127.0.0.1')
+PORT = int(os.environ.get('PORT', '8443'))
 
 class DevHandler(http.server.SimpleHTTPRequestHandler):
     """Injects build timestamp into app.js for local dev."""
@@ -46,13 +47,18 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
 
         return super().do_GET()
 
-server_address = ('0.0.0.0', PORT)
-httpd = http.server.HTTPServer(server_address, DevHandler)
+class DevServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+server_address = (HOST, PORT)
+httpd = DevServer(server_address, DevHandler)
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain('cert.pem', 'key.pem')
 httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
 
-print(f"TP-7 Transcriber running on https://localhost:{PORT}")
+print(f"TP-7 Transcriber running on https://{HOST}:{PORT}")
 print("(Accept the self-signed certificate warning in your browser)")
 httpd.serve_forever()

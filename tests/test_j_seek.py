@@ -55,9 +55,9 @@ def test_word_has_data_start(seekable_page):
 def test_click_updates_slider(seekable_page):
     """Clicking a word at ~1.1s in a 10s file moves slider."""
     # Click the second segment (start: 1.1)
-    segments = seekable_page.query_selector_all("#transcription span.word")
-    if len(segments) >= 2:
-        segments[1].click()
+    segments = seekable_page.locator("#transcription span.word")
+    if segments.count() >= 2:
+        segments.nth(1).click()
         seekable_page.wait_for_timeout(500)
         val = seekable_page.evaluate(
             "parseFloat(document.getElementById('tp7-seek').value)"
@@ -68,9 +68,9 @@ def test_click_updates_slider(seekable_page):
 def test_click_updates_time(seekable_page):
     """Clicking a word updates the time display."""
     # Click second segment at 1.1s
-    segments = seekable_page.query_selector_all("#transcription span.word")
-    if len(segments) >= 2:
-        segments[1].click()
+    segments = seekable_page.locator("#transcription span.word")
+    if segments.count() >= 2:
+        segments.nth(1).click()
         seekable_page.wait_for_timeout(500)
         text = get_element_text(seekable_page, "#tp7-current")
         assert "0:01" in text

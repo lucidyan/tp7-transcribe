@@ -1,6 +1,6 @@
 # TP-7 MIDI SysEx Protocol Specification
 
-Complete protocol documentation for communicating with the Teenage Engineering TP-7 field recorder via Bluetooth Low Energy.
+Complete protocol documentation for communicating with the Teenage Engineering TP-7 field recorder via Bluetooth Low Energy or USB MIDI SysEx.
 
 **STATUS:** Working
 **Firmware:** 1.1.11
@@ -9,14 +9,19 @@ Complete protocol documentation for communicating with the Teenage Engineering T
 
 ## Overview
 
-The TP-7 is a portable multi-track recorder (up to 6 stereo tracks at 48kHz, or 3 at 96kHz). It has a companion mobile app for transcribing voice memos. This document describes the BLE protocol used by that app.
+The TP-7 is a portable multi-track recorder (up to 6 stereo tracks at 48kHz, or 3 at 96kHz). It has a companion mobile app for transcribing voice memos. This document describes the SysEx protocol used by that app and by the web app transports.
 
-When a BLE client connects to the TP-7's custom service, the device displays "APP" on screen and enters app mode. The protocol allows:
+When a Bluetooth or USB MIDI client starts a session, the device displays "APP" on screen and enters app mode. The protocol allows:
 
 - **Session control** — establish/terminate communication
 - **File browsing** — receive info about currently loaded recording
 - **Playback control** — play, pause, seek
 - **Audio transfer** — download recordings as ADPCM audio for transcription
+
+> **USB MIDI audio:** audio transfer works over USB MIDI — the device streams it as
+> `AUDIO_DATA` (0x47) SysEx. Receive with an event-driven callback (Web MIDI
+> `onmidimessage`); a slow polling loop drops packets on the high-rate stream and
+> yields a truncated or empty result.
 
 ---
 
@@ -376,9 +381,16 @@ Send REQUEST_AUDIO with track number and sample range.
 
 ### Step 4: Receive Audio Data
 
-Device streams audio as packets:
-- First packet has prefix 0x02 (DATA_FIRST)
-- Subsequent packets have prefix 0x03 (DATA_CONT)
+The device streams a sequence of **logical AUDIO_DATA messages**, each one a
+`[4-byte little-endian sample offset][independent ADPCM block]`. Each block carries
+its own codec header and is decoded with fresh state (see ADPCM Decoding below).
+The transports differ only in framing:
+
+- **BLE:** a message is split across one `DATA_FIRST` (prefix 0x02) + N `DATA_CONT`
+  (prefix 0x03) packets. A new `DATA_FIRST` begins the next message.
+- **USB MIDI:** each message arrives as one `AUDIO_DATA` (0x47) SysEx, with the bytes
+  group-packed (Format 1). Receive with an event-driven callback (`onmidimessage`);
+  a slow polling loop drops packets on this high-rate stream.
 
 Continue receiving until packets stop arriving (use timeout).
 
@@ -396,11 +408,20 @@ Send QUIT_FILE_TRANSFER, then STOP_SESSION.
 
 ### ADPCM Decoding
 
-Standard IMA/DVI ADPCM algorithm:
-- 4-bit nibbles, low nibble first
-- 89-entry step table (standard IMA)
-- Index table: `[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8]`
-- Initial state: predictor=0, index=0
+Verified byte-for-byte against the device's own native decoder (reference output
+). Each block is decoded **independently**:
+
+- **Block header (3 bytes):** `predictor` as a signed int16 **BIG-ENDIAN**, then the
+  `stepIndex` byte. State is taken from this header per block — NOT reset to zero.
+- **4-bit nibbles, HIGH nibble first** within each byte (two samples per byte).
+- 89-entry step table (standard IMA).
+- Index table: `[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8]` (indexed by the full nibble).
+- `diff = step>>3; if(n&4) diff+=step; if(n&2) diff+=step>>1; if(n&1) diff+=step>>2;`
+  then `predictor += (n&8) ? -diff : diff`, clamped to int16; `stepIndex` clamped to 0..88.
+
+> Common mistakes that corrupt the audio: reading the predictor little-endian,
+> decoding the low nibble first, treating the whole transfer as one continuous stream
+> (it is per-block), or feeding the 4-byte offset prefix into the decoder.
 
 ---
 

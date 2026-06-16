@@ -222,7 +222,7 @@ export function createProviderSettingsController() {
             await saveApiKey(elements.providerSelect.value, value);
             elements.apiKeyInput.value = '••••••••';
             elements.apiKeyInput.dataset.hasKey = 'true';
-            log('API key saved (encrypted)', 'success');
+            log('API key saved locally', 'success');
         });
 
         elements.endpointInput.addEventListener('change', saveProviderSettings);

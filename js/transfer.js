@@ -1,12 +1,12 @@
 // Audio Transfer from TP-7
 // =========================
 
-import { CMD, ADPCM } from './constants.js';
-import { frame, cmd, nextRid, requestAudioArgs, fileTransferPath } from './midi.js';
-import { decodeADPCM, createWavBlob } from './adpcm.js';
-import { elements, log, debugLog, formatTime, sleep } from './ui.js';
+import { CMD, ADPCM } from './lib/constants.js';
+import { cmd, nextRid, requestAudioArgs, fileTransferPath } from './lib/midi.js';
+import { decodeADPCM, createWavBlob } from './lib/adpcm.js';
+import { elements, log, formatTime, sleep, updateAudioToggles } from './ui.js';
 import { state, resetPackets } from './state.js';
-import { updateButtonStates, tp7Pause } from './ble.js';
+import { updateButtonStates, tp7Pause, sendSysex } from './ble.js';
 
 const POLL_INTERVAL_MS = 500;
 const MAX_POLLS = 600;          // 600 * 500ms = 5 minutes max transfer time
@@ -23,16 +23,12 @@ export async function transferAudio() {
     resetPackets();
 
     log('Starting transfer...');
-    const enterPkt = frame(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)));
-    debugLog('TX', enterPkt, 'ENTER_FILE_TRANSFER');
-    await state.characteristic.writeValueWithoutResponse(enterPkt);
+    await sendSysex(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)), 'ENTER_FILE_TRANSFER');
     await sleep(DELAY_ENTER_TRANSFER_MS);
 
     log('Requesting audio...');
     const track = 0;
-    const reqPkt = frame(cmd(CMD.REQUEST_AUDIO, nextRid(), requestAudioArgs(track)));
-    debugLog('TX', reqPkt, 'REQUEST_AUDIO');
-    await state.characteristic.writeValueWithoutResponse(reqPkt);
+    await sendSysex(cmd(CMD.REQUEST_AUDIO, nextRid(), requestAudioArgs(track)), 'REQUEST_AUDIO');
 
     // Wait for transfer to complete (poll until no new packets arrive)
     let lastCount = 0;
@@ -53,9 +49,7 @@ export async function transferAudio() {
 
     // Close file transfer (but keep session open)
     if (state.characteristic) {
-        const quitPkt = frame(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()));
-        debugLog('TX', quitPkt, 'QUIT_FILE_TRANSFER');
-        await state.characteristic.writeValueWithoutResponse(quitPkt);
+        await sendSysex(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()), 'QUIT_FILE_TRANSFER');
         await sleep(DELAY_QUIT_TRANSFER_MS);
     }
 
@@ -83,6 +77,9 @@ export async function runTransfer() {
     elements.tp7Seek.disabled = true;
     elements.transcribeBtn.disabled = true;
     if (elements.previewBtn) elements.previewBtn.disabled = true;
+    if (elements.deviceMuteBtn) elements.deviceMuteBtn.disabled = true;
+    // ponytail: explicit disable above freezes the buttons during transfer;
+    // updateAudioToggles() re-derives the correct enabled set once it completes.
 
     // Force UI repaint
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -93,10 +90,9 @@ export async function runTransfer() {
         state.transferredFilename = state.currentFilename;
         state.lastWavBlob = createWavBlob(samples);
 
-        if (elements.previewBtn) {
-            elements.previewBtn.disabled = false;
-            log('Preview enabled');
-        }
+        updateAudioToggles();
+        log('Preview enabled');
+        elements.downloadBtn.disabled = false;
 
         log(`Transfer complete`, 'success');
 
@@ -104,6 +100,7 @@ export async function runTransfer() {
         log(`Transfer error: ${err.message}`, 'error');
         elements.transferBtn.disabled = false;
         elements.transferBtn.textContent = 'Transfer';
+        updateAudioToggles();
     }
 
     // Unfreeze controls

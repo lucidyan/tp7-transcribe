@@ -95,18 +95,17 @@ function handleFileClick(e, filename, data) {
         // Connected: load file on device
         tp7LoadFile(folder, file);
         log(`Loading ${filename} on TP-7`);
+        // Also show saved transcription if available
+        if (data.text) {
+            state.currentFilename = filename;
+            displaySavedTranscription(data);
+        }
     } else if (data.text) {
         // Disconnected with transcription: show text
+        state.currentFilename = filename;
         displaySavedTranscription(data);
         log(`Showing saved transcription for ${filename}`);
     } else {
         log(`${filename}: no transcription available`, 'error');
     }
-}
-
-/**
- * Get the currently active folder
- */
-export function getActiveFolder() {
-    return activeFolder;
 }

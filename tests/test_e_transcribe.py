@@ -59,6 +59,29 @@ def test_transcribe_correct_headers(ready_page):
     assert "xi-api-key" in headers
 
 
+def test_transcribe_blocks_remote_http_endpoint(ready_page):
+    set_api_key(ready_page, "test-key-123")
+    ready_page.evaluate("""() => {
+        document.getElementById('endpoint').value = 'http://evil.example/transcribe';
+        window.__fetchMock.clearRequests();
+    }""")
+
+    ready_page.click("#transcribe-btn")
+    wait_for_transcribe_complete(ready_page)
+
+    assert ready_page.evaluate("window.__fetchMock.allRequests.length") == 0
+    assert "Refusing to send API key" in get_log_text(ready_page)
+
+
+def test_transcribe_disables_fetch_redirects(ready_page):
+    set_api_key(ready_page, "test-key-123")
+    ready_page.evaluate("window.__fetchMock.clearRequests()")
+    ready_page.click("#transcribe-btn")
+    wait_for_transcribe_complete(ready_page)
+    redirect = ready_page.evaluate("window.__fetchMock.lastRequest?.redirect")
+    assert redirect == "error"
+
+
 def test_transcribe_sends_formdata(ready_page):
     set_api_key(ready_page)
     ready_page.evaluate("window.__fetchMock.clearRequests()")

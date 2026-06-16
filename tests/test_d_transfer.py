@@ -90,7 +90,7 @@ def test_preview_toggle_on(ready_page):
     ready_page.wait_for_timeout(200)
     text = get_element_text(ready_page, "#preview-btn")
     assert "🔊" in text
-    assert has_class(ready_page, "#preview-btn", "playing")
+    assert has_class(ready_page, "#preview-btn", "on")
 
 
 def test_preview_toggle_off(ready_page):
@@ -104,7 +104,7 @@ def test_preview_toggle_off(ready_page):
 
     text = get_element_text(ready_page, "#preview-btn")
     assert "🔇" in text
-    assert not has_class(ready_page, "#preview-btn", "playing")
+    assert not has_class(ready_page, "#preview-btn", "on")
 
 
 def test_preview_without_transfer(page):

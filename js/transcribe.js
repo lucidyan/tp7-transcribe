@@ -1,7 +1,7 @@
 // Transcription API
 // ==================
 
-import { ADPCM } from './constants.js';
+import { ADPCM } from './lib/constants.js';
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
@@ -11,11 +11,30 @@ const API_KEY_PREFIX_LEN = 8;
 const API_KEY_SUFFIX_LEN = 4;
 const MIN_MARKER_WIDTH_PCT = 0.5;
 const COPIED_FEEDBACK_MS = 2000;
+const LOCAL_ENDPOINT_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 // Will be set by main.js
 let onWordSeek = null;
 export function setWordSeekCallback(fn) {
     onWordSeek = fn;
+}
+
+function parseAllowedEndpoint(endpoint) {
+    let url;
+    try {
+        url = new URL(endpoint);
+    } catch {
+        log('Invalid endpoint URL', 'error');
+        return null;
+    }
+
+    const isLocalHttp = url.protocol === 'http:' && LOCAL_ENDPOINT_HOSTS.has(url.hostname);
+    if (url.protocol !== 'https:' && !isLocalHttp) {
+        log('Refusing to send API key to non-HTTPS remote endpoint', 'error');
+        return null;
+    }
+
+    return url;
 }
 
 /**
@@ -36,28 +55,33 @@ export function setWordSeekCallback(fn) {
  */
 export async function transcribe(wavBlob, providers) {
     const providerId = elements.providerSelect.value;
-    const apiKey = await loadApiKey(providerId);
-    if (!apiKey) {
-        log('Enter API key in Settings', 'error');
-        elements.settingsBlock.classList.remove('collapsed');
-        return null;
-    }
 
-    const endpoint = elements.endpointInput.value;
+    const endpoint = elements.endpointInput.value.trim();
     const keyHeader = elements.keyHeaderInput.value;
     let params = {};
     try { params = JSON.parse(elements.paramsJson.value); } catch {
         log('Invalid params JSON, using defaults', 'error');
     }
 
-    log(`Transcribing via ${providers[providerId].name}...`);
-    log(`Endpoint: ${endpoint}`);
-    log(`API Key: ${apiKey ? apiKey.slice(0, API_KEY_PREFIX_LEN) + '...' + apiKey.slice(-API_KEY_SUFFIX_LEN) : 'EMPTY'}`);
-
     if (!endpoint) {
         log('No endpoint configured', 'error');
         return null;
     }
+    const endpointUrl = parseAllowedEndpoint(endpoint);
+    if (!endpointUrl) return null;
+
+    // Local servers (http://localhost) need no auth — only require a key for remote endpoints.
+    const isLocal = endpointUrl.protocol === 'http:' && LOCAL_ENDPOINT_HOSTS.has(endpointUrl.hostname);
+    const apiKey = await loadApiKey(providerId);
+    if (!apiKey && !isLocal) {
+        log('Enter API key in Settings', 'error');
+        elements.settingsBlock.classList.remove('collapsed');
+        return null;
+    }
+
+    log(`Transcribing via ${providers[providerId].name}...`);
+    log(`Endpoint: ${endpointUrl.host}`);
+    log(`API Key: ${apiKey ? apiKey.slice(0, API_KEY_PREFIX_LEN) + '...' + apiKey.slice(-API_KEY_SUFFIX_LEN) : 'EMPTY'}`);
 
     const formData = new FormData();
     // Convert Blob to File for iOS compatibility
@@ -73,17 +97,20 @@ export async function transcribe(wavBlob, providers) {
     }
 
     const headers = {};
-    if (keyHeader === 'Authorization') {
-        headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
-    } else {
-        headers[keyHeader] = apiKey;
+    if (apiKey) {
+        if (keyHeader === 'Authorization') {
+            headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+        } else {
+            headers[keyHeader] = apiKey;
+        }
     }
 
     try {
         const response = await fetch(endpoint, {
             method: 'POST',
             headers,
-            body: formData
+            body: formData,
+            redirect: 'error'
         });
 
         if (!response.ok) {
@@ -93,8 +120,14 @@ export async function transcribe(wavBlob, providers) {
         }
 
         const result = await response.json();
+        // whisper.cpp nests word timestamps inside each segment; OpenAI/ElevenLabs
+        // return them flat. Surface nested words as a top-level `words` array so the
+        // word-level timeline density / click-to-seek path works for every provider.
+        if (!result.words?.length && Array.isArray(result.segments)) {
+            const nested = result.segments.flatMap(s => Array.isArray(s.words) ? s.words : []);
+            if (nested.length) result.words = nested;
+        }
         log(`Done: ${result.segments?.length || 0} segments, ${result.words?.length || 0} words`, 'success');
-        console.log('FULL RESPONSE:', result);
         result._provider = {
             id: providerId,
             name: providers[providerId].name,
@@ -182,8 +215,6 @@ export function displayTranscription(result, samples) {
         });
     }
 
-    state.pendingSamples = samples;
-
     elements.resultSection.classList.remove('hidden');
 
     // Show provider info
@@ -192,7 +223,7 @@ export function displayTranscription(result, samples) {
         updateProviderMeta(provider);
     }
 
-    // Save to encrypted storage
+    // Save to local browser storage
     if (state.currentFilename) {
         saveTranscription(state.currentFilename, {
             text: state.transcriptionText,
@@ -233,9 +264,10 @@ function formatSrtTime(seconds) {
  */
 function generateSRT(items) {
     if (!items || items.length === 0) return state.transcriptionText || '';
-    return items.map((item, i) => {
+    let n = 0;
+    return items.filter(item => (item.text || item.word || '').trim()).map(item => {
         const text = (item.text || item.word || '').trim();
-        return `${i + 1}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${text}`;
+        return `${++n}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${text}`;
     }).join('\n\n');
 }
 
@@ -273,10 +305,6 @@ async function copyActive() {
     await navigator.clipboard.writeText(content);
     updateCopyLabel('Copied!');
     setTimeout(() => updateCopyLabel(), COPIED_FEEDBACK_MS);
-}
-
-export function copyTranscription() {
-    copyActive();
 }
 
 /**

@@ -1,7 +1,8 @@
 // UI Utilities
 // =============
 
-import { CMD, TE_CMD, PKT, SYSEX, BLE_MIDI } from './constants.js';
+import { CMD, TE_CMD, PKT, SYSEX, BLE_MIDI } from './lib/constants.js';
+import { state } from './state.js';
 
 // Reverse lookup: command byte → name
 const CMD_NAMES = {};
@@ -21,6 +22,9 @@ const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
  * @typedef {Object} Elements
  * @property {HTMLButtonElement} connectBtn
  * @property {HTMLButtonElement} disconnectBtn
+ * @property {HTMLSelectElement} transportSelect
+ * @property {HTMLElement} transportWarning
+ * @property {HTMLElement} transportWarningText
  * @property {HTMLButtonElement} transferBtn
  * @property {HTMLButtonElement} transcribeBtn
  * @property {HTMLElement} statusEl
@@ -69,12 +73,21 @@ const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
  * @property {HTMLButtonElement} importBtn
  * @property {HTMLButtonElement} exportBtn
  * @property {HTMLInputElement} importFile
+ * @property {HTMLElement} importConflictModal
+ * @property {HTMLElement} importSummary
+ * @property {HTMLElement} conflictList
+ * @property {HTMLButtonElement} importKeepAll
+ * @property {HTMLButtonElement} importReplaceAll
+ * @property {HTMLButtonElement} importConfirm
  */
 
 /** @type {Elements} */
 export const elements = {
     connectBtn: null,
     disconnectBtn: null,
+    transportSelect: null,
+    transportWarning: null,
+    transportWarningText: null,
     transferBtn: null,
     transcribeBtn: null,
     statusEl: null,
@@ -82,6 +95,7 @@ export const elements = {
     trackSection: null,
     filenameEl: null,
     previewBtn: null,
+    deviceMuteBtn: null,
     trackMetaEl: null,
     deviceInfoSection: null,
     deviceInfoEl: null,
@@ -122,7 +136,13 @@ export const elements = {
     transcribeAllBtn: null,
     importBtn: null,
     exportBtn: null,
-    importFile: null
+    importFile: null,
+    importConflictModal: null,
+    importSummary: null,
+    conflictList: null,
+    importKeepAll: null,
+    importReplaceAll: null,
+    importConfirm: null
 };
 
 /**
@@ -131,6 +151,9 @@ export const elements = {
 export function initElements() {
     elements.connectBtn = document.getElementById('connect-btn');
     elements.disconnectBtn = document.getElementById('disconnect-btn');
+    elements.transportSelect = document.getElementById('transport-select');
+    elements.transportWarning = document.getElementById('transport-warning');
+    elements.transportWarningText = document.getElementById('transport-warning-text');
     elements.transferBtn = document.getElementById('transfer-btn');
     elements.transcribeBtn = document.getElementById('transcribe-btn');
     elements.statusEl = document.getElementById('status');
@@ -138,6 +161,7 @@ export function initElements() {
     elements.trackSection = document.getElementById('track-section');
     elements.filenameEl = document.getElementById('filename');
     elements.previewBtn = document.getElementById('preview-btn');
+    elements.deviceMuteBtn = document.getElementById('device-mute-btn');
     elements.trackMetaEl = document.getElementById('track-meta');
     elements.deviceInfoSection = document.getElementById('device-info-section');
     elements.deviceInfoEl = document.getElementById('device-info');
@@ -179,6 +203,12 @@ export function initElements() {
     elements.importBtn = document.getElementById('import-btn');
     elements.exportBtn = document.getElementById('export-btn');
     elements.importFile = document.getElementById('import-file');
+    elements.importConflictModal = document.getElementById('importConflictModal');
+    elements.importSummary = document.getElementById('import-summary');
+    elements.conflictList = document.getElementById('conflict-list');
+    elements.importKeepAll = document.getElementById('importKeepAll');
+    elements.importReplaceAll = document.getElementById('importReplaceAll');
+    elements.importConfirm = document.getElementById('importConfirm');
 
     // Debug tab switching
     document.querySelectorAll('.log-tab').forEach(tab => {
@@ -215,7 +245,13 @@ export function log(msg, type = '') {
     const time = new Date().toLocaleTimeString();
     const entry = document.createElement('div');
     entry.className = 'log-entry' + (type ? ' ' + type : '');
-    entry.innerHTML = `<span class="time">${time}</span><span class="msg">${msg}</span>`;
+    const timeEl = document.createElement('span');
+    timeEl.className = 'time';
+    timeEl.textContent = time;
+    const msgEl = document.createElement('span');
+    msgEl.className = 'msg';
+    msgEl.textContent = msg;
+    entry.append(timeEl, msgEl);
     elements.logEl.insertBefore(entry, elements.logEl.firstChild);
     while (elements.logEl.children.length > MAX_LOG_ENTRIES) {
         elements.logEl.removeChild(elements.logEl.lastChild);
@@ -296,4 +332,35 @@ export function formatTime(seconds) {
  */
 export function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/**
+ * Set an audio-toggle button (browser preview / TP-7 player) to on (🔊, audible)
+ * or off (🔇, muted), keeping its text label. Both buttons behave identically:
+ * accent highlight = audible. Only the .ico span changes.
+ * @param {HTMLButtonElement} btn
+ * @param {boolean} on
+ */
+export function setAudioToggle(btn, on) {
+    if (!btn) return;
+    const ico = btn.querySelector('.ico');
+    if (ico) ico.textContent = on ? '🔊' : '🔇';
+    btn.classList.toggle('on', on);
+}
+
+/**
+ * Sync both audio-toggle buttons to current state and enforce two rules:
+ *   - disabled until audio has been transferred;
+ *   - the last audible source can't be turned off (no muting both at once),
+ *     so whichever is the sole audible source is locked.
+ */
+export function updateAudioToggles() {
+    const ready = !!state.transferredSamples;
+    const previewOn = state.previewEnabled;
+    const deviceOn = !state.tp7DeviceMuted;
+    setAudioToggle(elements.previewBtn, previewOn);
+    setAudioToggle(elements.deviceMuteBtn, deviceOn);
+    // Lock the only remaining audible source so it can't be silenced too.
+    elements.previewBtn.disabled = !ready || (previewOn && !deviceOn);
+    elements.deviceMuteBtn.disabled = !ready || (deviceOn && !previewOn);
 }

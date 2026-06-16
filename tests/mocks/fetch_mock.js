@@ -43,6 +43,7 @@
     const req = {
       url: urlStr,
       method: (options && options.method) || 'GET',
+      redirect: options && options.redirect,
       headers: {},
       body: options && options.body,
       bodyEntries: null

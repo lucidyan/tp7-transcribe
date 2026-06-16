@@ -129,8 +129,9 @@ def test_import_merges(page):
         tmp_path = f.name
 
     try:
+        # No conflicts here so no prompt dialog
         file_chooser.set_files(tmp_path)
-        page.wait_for_timeout(1000)
+        wait_for_log(page, "Imported", timeout=5000)
 
         # Verify both entries exist
         result = page.evaluate("""async () => {
@@ -158,7 +159,7 @@ def test_import_merges(page):
 
 
 def test_import_overwrites(page):
-    """Importing a key that exists overwrites the old value."""
+    """Importing a key that exists with 'Replace All' overwrites."""
     populate_transcriptions(page, {
         "recordings/file.wav": {
             "text": "Old text.", "words": [], "date": None,
@@ -186,7 +187,11 @@ def test_import_overwrites(page):
 
     try:
         file_chooser.set_files(tmp_path)
-        page.wait_for_timeout(1000)
+        # Wait for conflict modal to appear, then Replace All + Done
+        page.wait_for_selector("#importConflictModal.active", timeout=5000)
+        page.click("#importReplaceAll")
+        page.click("#importConfirm")
+        wait_for_log(page, "Imported", timeout=5000)
 
         result = page.evaluate("""async () => {
             const passphrase = location.origin + ':tp7-transcriptions';
@@ -241,16 +246,20 @@ def test_import_input_reset(page):
         tmp_path = f.name
 
     try:
+        # First import — no conflicts
         with page.expect_file_chooser() as fc_info:
             page.click("#import-btn")
         fc_info.value.set_files(tmp_path)
-        page.wait_for_timeout(500)
+        wait_for_log(page, "Imported", timeout=5000)
 
-        # Second import should work
+        # Second import — conflict modal appears, use Replace All + Done
         with page.expect_file_chooser() as fc_info2:
             page.click("#import-btn")
         fc_info2.value.set_files(tmp_path)
-        page.wait_for_timeout(500)
+        page.wait_for_selector("#importConflictModal.active", timeout=5000)
+        page.click("#importReplaceAll")
+        page.click("#importConfirm")
+        wait_for_log(page, "replaced", timeout=5000)
 
         # No error
         log = get_log_text(page)

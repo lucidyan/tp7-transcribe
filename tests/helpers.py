@@ -100,10 +100,7 @@ def wait_for_transcribe_complete(page, timeout=15000):
 
 
 def populate_transcriptions(page, data: dict):
-    """Encrypt and store transcription data in localStorage.
-
-    Uses the app's own crypto module (real crypto.subtle) via page.evaluate.
-    """
+    """Store transcription data using the app's current localStorage envelope."""
     data_json = json.dumps(data)
     page.evaluate(
         """async (dataJson) => {
@@ -174,33 +171,6 @@ def has_class(page, selector: str, cls: str) -> bool:
 def element_exists(page, selector: str) -> bool:
     """Check if element exists in DOM."""
     return page.evaluate(f"!!document.querySelector({json.dumps(selector)})")
-
-
-def setup_transferred_state(page):
-    """Set up app state as if a transfer was completed.
-
-    Uses page.evaluate to inject into the ES module state by going through
-    the global __testHelper and then manipulating the DOM to match.
-    """
-    page.evaluate("""() => {
-        const helper = window.__testHelper.simulateTransferComplete();
-
-        // We need to inject into ES module state. Since we can't import
-        // directly, we use a trick: override the transferBtn click to
-        // set state, then simulate the completion.
-        const transferBtn = document.getElementById('transfer-btn');
-        const transcribeBtn = document.getElementById('transcribe-btn');
-        const previewBtn = document.getElementById('preview-btn');
-
-        // Set DOM state
-        transferBtn.textContent = 'Transferred';
-        transferBtn.disabled = true;
-        transcribeBtn.disabled = false;
-        if (previewBtn) previewBtn.disabled = false;
-
-        // Store samples and blob globally for the transcribe handler to find
-        window.__transferResult = helper;
-    }""")
 
 
 # ===========================================================================

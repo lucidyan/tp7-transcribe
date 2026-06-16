@@ -77,12 +77,12 @@ class TestRealTrack:
         """Play/stop buttons trigger without errors."""
         page = real_connected_page
 
-        play_btn = page.query_selector("#play-btn")
+        play_btn = page.query_selector("#tp7-play-btn")
         if play_btn and not play_btn.is_disabled():
             play_btn.click()
             page.wait_for_timeout(1000)
 
-            stop_btn = page.query_selector("#stop-btn")
+            stop_btn = page.query_selector("#tp7-stop-btn")
             if stop_btn and not stop_btn.is_disabled():
                 stop_btn.click()
                 page.wait_for_timeout(500)
@@ -95,7 +95,7 @@ class TestRealTrack:
         page = real_connected_page
 
         page.evaluate("""() => {
-            const slider = document.getElementById('seek-slider');
+            const slider = document.getElementById('tp7-seek');
             if (slider && !slider.disabled) {
                 slider.value = slider.max / 2;
                 slider.dispatchEvent(new Event('input', { bubbles: true }));
@@ -180,14 +180,14 @@ class TestRealTranscription:
         page.click("#transcribe-btn")
         wait_for_transcribe_complete(page, timeout=60000)
 
-        result = get_element_text(page, "#transcription-text")
+        result = get_element_text(page, "#transcription")
         assert len(result.strip()) > 0, "Transcription text should not be empty"
 
     def test_real_transcribe_saved(self, real_connected_page):
         """Transcription saved to encrypted localStorage."""
         page = real_connected_page
         # Check if already transcribed from previous test
-        result = get_element_text(page, "#transcription-text")
+        result = get_element_text(page, "#transcription")
         if not result.strip():
             self._setup_real_api_key(page)
             page.click("#transcribe-btn")
@@ -201,14 +201,14 @@ class TestRealTranscription:
     def test_real_transcribe_words_clickable(self, real_connected_page):
         """Word spans have data-start and are clickable."""
         page = real_connected_page
-        result = get_element_text(page, "#transcription-text")
+        result = get_element_text(page, "#transcription")
         if not result.strip():
             self._setup_real_api_key(page)
             page.click("#transcribe-btn")
             wait_for_transcribe_complete(page, timeout=60000)
 
         word_count = page.evaluate("""() => {
-            const words = document.querySelectorAll('#transcription-text [data-start]');
+            const words = document.querySelectorAll('#transcription [data-start]');
             return words.length;
         }""")
         assert word_count > 0, "Transcription should have clickable word spans"
@@ -216,7 +216,7 @@ class TestRealTranscription:
     def test_real_copy_transcription(self, real_connected_page):
         """Copy button puts text in clipboard."""
         page = real_connected_page
-        result = get_element_text(page, "#transcription-text")
+        result = get_element_text(page, "#transcription")
         if not result.strip():
             self._setup_real_api_key(page)
             page.click("#transcribe-btn")

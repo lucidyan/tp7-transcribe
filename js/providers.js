@@ -1,5 +1,5 @@
-// Provider Management & Encrypted Key Storage
-// ============================================
+// Provider Management & Local Key Storage
+// =======================================
 
 import { encrypt, decrypt } from './crypto.js';
 
@@ -54,13 +54,28 @@ export const BUILTIN_PROVIDERS = {
             model: 'whisper-large-v3-turbo',
             response_format: 'verbose_json'
         }
+    },
+    local: {
+        name: 'Local Whisper (whisper.cpp)',
+        info: 'Runs fully offline on your machine — no API key needed (localhost endpoints skip auth). Start it with: whisper-server -m ggml-large-v3-turbo.bin --host 127.0.0.1 --port 8080 (brew install whisper-cpp; model at https://huggingface.co/ggerganov/whisper.cpp). Set "language" to "" for auto-detect.',
+        endpoint: 'http://localhost:8080/inference',
+        keyHeader: 'Authorization',
+        defaultParams: {
+            response_format: 'verbose_json',
+            language: 'ru',
+            temperature: 0
+        }
     }
 };
 
 const PASSPHRASE = location.origin + ':tp7-keys';
 
 /**
- * Save encrypted API key to localStorage
+ * Save obfuscated API key to localStorage.
+ *
+ * This keeps casual localStorage inspection from showing the raw key, but the
+ * passphrase is app-derived and is not a security boundary for browser-profile
+ * compromise.
  * @param {string} providerId - Provider ID
  * @param {string} value - API key to save
  */
@@ -76,13 +91,20 @@ export async function saveApiKey(providerId, value) {
 }
 
 /**
- * Load and decrypt API key from localStorage
+ * Load API key from localStorage
  * @param {string} providerId - Provider ID
  * @returns {Promise<string>} Decrypted API key or empty string
  */
 export async function loadApiKey(providerId) {
     const enc = localStorage.getItem(`${providerId}_api_key_enc`);
-    if (enc) return await decrypt(enc, PASSPHRASE);
+    if (enc) {
+        try {
+            return await decrypt(enc, PASSPHRASE);
+        } catch (err) {
+            console.warn(`Stored API key for ${providerId} could not be decrypted`, err);
+            return '';
+        }
+    }
     const old = localStorage.getItem(`${providerId}_api_key`);
     if (old) {
         await saveApiKey(providerId, old);

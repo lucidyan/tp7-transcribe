@@ -276,6 +276,25 @@ export function frame(sysex) {
 }
 
 /**
+ * Wrap a raw USB-MIDI SysEx message so parsePacket() can read it unchanged.
+ * Web MIDI delivers SysEx as a clean [F0 ... F7] with no BLE-MIDI framing, but
+ * parsePacket() expects a packet whose [0] is the PKT type and whose body starts
+ * at BLE_MIDI.HEADER_SIZE. We prepend [PKT.MIDI, 0x80, 0x80] — the two 0x80s are
+ * synthetic timestamp bytes the parser's scan skips (they sit before HEADER_SIZE
+ * and are status bytes anyway).
+ * @param {Uint8Array|number[]} midi - Raw MIDI message from a Web MIDI input
+ * @returns {Uint8Array} Packet shaped like a BLE MIDI notification
+ */
+export function wrapMidiMessage(midi) {
+    const wrapped = new Uint8Array(BLE_MIDI.HEADER_SIZE + midi.length);
+    wrapped[0] = PKT.MIDI;
+    wrapped[1] = MIDI.HIGH_BIT;
+    wrapped[2] = MIDI.HIGH_BIT;
+    wrapped.set(midi, BLE_MIDI.HEADER_SIZE);
+    return wrapped;
+}
+
+/**
  * Build TP-7 product-specific command SysEx message
  * Uses TE_COMMAND_PRODUCT_SPECIFIC (0x7F) wrapper
  * @param {number} cmdByte - Command byte from CMD enum

@@ -18,8 +18,11 @@
 /**
  * Application state object
  * @type {{
+ *   transport: 'ble'|'usb'|null,
  *   bleDevice: BluetoothDevice|null,
- *   characteristic: BluetoothRemoteGATTCharacteristic|null,
+ *   characteristic: BluetoothRemoteGATTCharacteristic|MIDIOutput|null,
+ *   usbInput: MIDIInput|null,
+ *   usbOutput: MIDIOutput|null,
  *   packets: Packet[],
  *   pathBytes: number[]|null,
  *   currentFilename: string|null,
@@ -29,21 +32,27 @@
  *   tp7Playing: boolean,
  *   tp7Recording: boolean,
  *   tp7Mode: string|null,
- *   tp7FirmwareVersion: string|null,
  *   tp7FileDuration: number,
  *   tp7NumFrames: number,
  *   tp7SampleRate: number,
  *   tp7CurrentPosition: number,
  *   sliderDragging: boolean,
  *   transferredFilename: string|null,
- *   transferredSamples: number[]|null,
- *   pendingSamples: number[]|null
+ *   transferredSamples: number[]|null
  * }}
  */
 export const state = {
+    // Transport: 'ble' | 'usb' | null
+    transport: null,
+
     // BLE
     bleDevice: null,
     characteristic: null,
+
+    // USB MIDI (Web MIDI API)
+    usbInput: null,
+    usbOutput: null,
+
     packets: [],
     pathBytes: null,
     currentFilename: null,
@@ -57,19 +66,19 @@ export const state = {
     tp7Playing: false,
     tp7Recording: false,
     tp7Mode: null,
-    tp7FirmwareVersion: null,
     tp7FileDuration: 0,
     tp7NumFrames: 0,
     tp7SampleRate: 0,
     tp7NumTracks: 0,
     tp7RecordDate: null,
     tp7CurrentPosition: 0,
+    tp7DeviceMuted: false,
+    previewEnabled: false,
     sliderDragging: false,
 
     // Transfer state
     transferredFilename: null,
-    transferredSamples: null,
-    pendingSamples: null
+    transferredSamples: null
 };
 
 /**

@@ -6,6 +6,19 @@ from tests.helpers import (
     get_element_text, connect_device, send_track_event,
 )
 
+START_SESSION_COUNT_JS = """() => {
+    return window.__bleMock.allWrites.filter(w =>
+        w.some((b, i) => b === 0x40 && i >= 5 && w[i - 2] === 0x7F)
+    ).length;
+}"""
+
+
+def wait_for_start_session(page, count=1):
+    page.wait_for_function(
+        f"({START_SESSION_COUNT_JS})() >= {count}",
+        timeout=10000,
+    )
+
 
 # --- Basic connection ---
 
@@ -27,7 +40,7 @@ def test_connect_triggers_request_device(page):
 def test_connected_status_text(page):
     connect_device(page)
     text = get_element_text(page, "#status-text")
-    assert "Connected: TP-7" in text
+    assert "Connected via Bluetooth: TP-7" in text
 
 
 def test_connected_status_class(page):
@@ -186,11 +199,39 @@ def test_playback_state_stopped(page):
 
 def test_auto_reconnect_triggered(page):
     connect_device(page)
+    wait_for_start_session(page)
     # Trigger unintentional disconnect
     page.evaluate("window.__bleMock.triggerDisconnect()")
     page.wait_for_timeout(500)
     log = get_log_text(page)
     assert "Reconnecting (1/" in log
+    assert (not is_visible(page, "#connect-btn")) or is_disabled(page, "#connect-btn")
+
+
+def test_manual_connect_during_reconnect_does_not_duplicate_handshake(page):
+    connect_device(page)
+    wait_for_start_session(page)
+    page.evaluate("window.__bleMock.resetWrites()")
+
+    page.evaluate("window.__bleMock.triggerDisconnect()")
+    wait_for_log(page, "Reconnecting (1/", timeout=5000)
+
+    # Force the old UI race path even though the button is now hidden/disabled.
+    page.evaluate("""() => {
+        const btn = document.getElementById('connect-btn');
+        btn.disabled = false;
+        btn.classList.remove('hidden');
+        btn.click();
+    }""")
+
+    page.wait_for_function(
+        "() => document.getElementById('status-text')?.textContent.includes('Connected via Bluetooth: TP-7')",
+        timeout=15000,
+    )
+    wait_for_start_session(page)
+    page.wait_for_timeout(3000)
+    start_sessions = page.evaluate(START_SESSION_COUNT_JS)
+    assert start_sessions == 1
 
 
 def test_intentional_disconnect_no_reconnect(page):
@@ -207,11 +248,11 @@ def test_auto_reconnect_success(page):
     page.evaluate("window.__bleMock.triggerDisconnect()")
     # Wait for reconnect cycle
     page.wait_for_function(
-        "() => document.getElementById('status-text')?.textContent.includes('Connected: TP-7')",
+        "() => document.getElementById('status-text')?.textContent.includes('Connected via Bluetooth: TP-7')",
         timeout=15000,
     )
     text = get_element_text(page, "#status-text")
-    assert "Connected: TP-7" in text
+    assert "Connected via Bluetooth: TP-7" in text
 
 
 def test_auto_reconnect_max_retries(page):

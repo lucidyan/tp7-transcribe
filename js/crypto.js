@@ -1,5 +1,5 @@
-// Shared AES-GCM Encryption
-// =========================
+// Shared AES-GCM Obfuscation
+// ==========================
 
 const PBKDF2_ITERATIONS = 100000;
 const AES_KEY_LENGTH = 256;
@@ -28,7 +28,7 @@ export async function decrypt(stored, passphrase) {
         const key = await getCryptoKey(passphrase);
         const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(iv) }, key, new Uint8Array(data));
         return new TextDecoder().decode(decrypted);
-    } catch {
-        return '';
+    } catch (err) {
+        throw new Error('Stored data could not be decrypted', { cause: err });
     }
 }
