@@ -11,6 +11,7 @@ import { updateButtonStates, tp7Pause, sendSysex } from './ble.js';
 const POLL_INTERVAL_MS = 500;
 const MAX_POLLS = 600;          // 600 * 500ms = 5 minutes max transfer time
 const STALL_THRESHOLD = 10;     // 10 * 500ms = 5 seconds with no new packets = done
+const NO_DATA_TIMEOUT = 30;     // 30 * 500ms = 15 seconds with zero packets = fail
 const DELAY_ENTER_TRANSFER_MS = 1000;
 const DELAY_QUIT_TRANSFER_MS = 300;
 const BYTES_PER_KB = 1024;
@@ -35,13 +36,23 @@ export async function transferAudio() {
     let stallCount = 0;
     for (let i = 0; i < MAX_POLLS; i++) {
         await sleep(POLL_INTERVAL_MS);
+        if (!state.characteristic) {
+            throw new Error('Transport disconnected during transfer');
+        }
         if (state.packets.length !== lastCount) {
             lastCount = state.packets.length;
             stallCount = 0;
         } else {
             stallCount++;
             if (stallCount > STALL_THRESHOLD && state.packets.length > 0) break;
+            if (stallCount >= NO_DATA_TIMEOUT && state.packets.length === 0) {
+                throw new Error('No audio data received from device (15s timeout)');
+            }
         }
+    }
+
+    if (state.packets.length === 0) {
+        throw new Error('Transfer ended with no audio data received');
     }
 
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);
@@ -84,10 +95,16 @@ export async function runTransfer() {
     // Force UI repaint
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
+    const filenameAtStart = state.currentFilename;
+    // Drop the previous transfer's audio now: on failure, stale lastWavBlob would
+    // let batch (and the user) transcribe the OLD file's audio under this filename.
+    state.transferredSamples = null;
+    state.transferredFilename = null;
+    state.lastWavBlob = null;
     try {
         const samples = await transferAudio();
         state.transferredSamples = samples;
-        state.transferredFilename = state.currentFilename;
+        state.transferredFilename = filenameAtStart;
         state.lastWavBlob = createWavBlob(samples);
 
         updateAudioToggles();

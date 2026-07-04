@@ -37,7 +37,7 @@ export function parsePacket(data) {
  * @returns {{ type: string }|null}
  */
 function parseMidiPacket(data) {
-    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - BLE_MIDI.MIN_CMD_TAIL; i++) {
+    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - 1; i++) {
         const command = data[i];
 
         if (command === CMD.TRACK_EVENT && isProductCmd(data, i)) {
@@ -70,7 +70,7 @@ function parseMidiPacket(data) {
         if (command === CMD.AUDIO_DATA && isProductCmd(data, i)) {
             return parseAudioData(data, i);
         }
-        if (command === CMD.AUDIO_COMPLETE) {
+        if (command === CMD.AUDIO_COMPLETE && isProductCmd(data, i)) {
             return { type: 'audio_complete' };
         }
     }

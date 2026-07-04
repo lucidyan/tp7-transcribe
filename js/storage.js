@@ -77,16 +77,21 @@ export async function importTranscriptions(imported, decisions) {
     }
     const all = await loadTranscriptions();
     const keys = Object.keys(imported);
-    let added = 0, replaced = 0, skipped = 0;
+    let added = 0, replaced = 0, skipped = 0, invalid = 0;
 
     for (const key of keys) {
+        const entry = imported[key];
+        if (!isPlainObject(entry) || typeof entry.text !== 'string') {
+            invalid++;
+            continue;
+        }
         if (!all[key]) {
-            all[key] = imported[key];
+            all[key] = entry;
             added++;
         } else {
             const decision = decisions.get(key);
             if (decision === 'replace') {
-                all[key] = imported[key];
+                all[key] = entry;
                 replaced++;
             } else {
                 skipped++;
@@ -96,5 +101,8 @@ export async function importTranscriptions(imported, decisions) {
 
     const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
     localStorage.setItem(STORAGE_KEY, encrypted);
-    return { added, replaced, skipped, total: keys.length };
+    if (invalid > 0) {
+        console.warn(`Import: skipped ${invalid} invalid entries`);
+    }
+    return { added, replaced, skipped, invalid, total: keys.length };
 }

@@ -7,8 +7,6 @@ import { state } from './state.js';
 import { loadApiKey } from './providers.js';
 import { saveTranscription, loadTranscriptions } from './storage.js';
 
-const API_KEY_PREFIX_LEN = 8;
-const API_KEY_SUFFIX_LEN = 4;
 const MIN_MARKER_WIDTH_PCT = 0.5;
 const COPIED_FEEDBACK_MS = 2000;
 const LOCAL_ENDPOINT_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -17,6 +15,13 @@ const LOCAL_ENDPOINT_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 let onWordSeek = null;
 export function setWordSeekCallback(fn) {
     onWordSeek = fn;
+}
+
+function showTranscriptionError(message) {
+    elements.transcriptionEl.textContent = message;
+    elements.transcriptionEl.style.color = 'var(--error-color, #e74c3c)';
+    elements.resultSection.classList.remove('hidden');
+    setTimeout(() => { elements.transcriptionEl.style.color = ''; }, 5000);
 }
 
 function parseAllowedEndpoint(endpoint) {
@@ -81,7 +86,7 @@ export async function transcribe(wavBlob, providers) {
 
     log(`Transcribing via ${providers[providerId].name}...`);
     log(`Endpoint: ${endpointUrl.host}`);
-    log(`API Key: ${apiKey ? apiKey.slice(0, API_KEY_PREFIX_LEN) + '...' + apiKey.slice(-API_KEY_SUFFIX_LEN) : 'EMPTY'}`);
+    log(`API Key: ${apiKey ? `set (${apiKey.length} chars)` : 'EMPTY'}`);
 
     const formData = new FormData();
     // Convert Blob to File for iOS compatibility
@@ -116,6 +121,7 @@ export async function transcribe(wavBlob, providers) {
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
             log(`HTTP ${response.status}: ${errText}`, 'error');
+            showTranscriptionError(`Transcription failed: HTTP ${response.status}`);
             return null;
         }
 
@@ -142,6 +148,7 @@ export async function transcribe(wavBlob, providers) {
         if (err.message === 'Failed to fetch' || err.message === 'Load failed') {
             log('Network error - check internet/VPN', 'error');
         }
+        showTranscriptionError(`Transcription failed: ${err.message}`);
         return null;
     }
 }
@@ -151,7 +158,7 @@ export async function transcribe(wavBlob, providers) {
  * @param {TranscriptionResult} result - Transcription result
  * @param {number[]} samples - PCM samples for duration calculation
  */
-export function displayTranscription(result, samples) {
+export async function displayTranscription(result, samples) {
     state.transcriptionText = result?.text || '';
 
     if (!state.transcriptionText) {
@@ -202,8 +209,9 @@ export function displayTranscription(result, samples) {
         log(`Transcription: plain text`);
     }
 
-    // Render density on TP-7 timeline (use words if available, else segments)
-    const timelineItems = words.length > 0 ? words : segments;
+    // Render markers from the same array as state.words so updateWordHighlight's
+    // activeIndex addresses both the text spans and the timeline markers.
+    const timelineItems = state.words;
     if (elements.tp7Words && timelineItems.length > 0) {
         elements.tp7Words.innerHTML = '';
         timelineItems.forEach((item) => {
@@ -223,24 +231,30 @@ export function displayTranscription(result, samples) {
         updateProviderMeta(provider);
     }
 
-    // Save to local browser storage
-    if (state.currentFilename) {
-        saveTranscription(state.currentFilename, {
-            text: state.transcriptionText,
-            words: state.words,
-            date: state.tp7RecordDate?.toISOString() || null,
-            duration: state.tp7FileDuration,
-            sampleRate: state.tp7SampleRate,
-            numTracks: state.tp7NumTracks,
-            transcribedAt: new Date().toISOString(),
-            provider: provider ? {
-                id: provider.id,
-                name: provider.name,
-                endpoint: provider.endpoint,
-                keyHeader: provider.keyHeader,
-                params: provider.params
-            } : null
-        });
+    // Save under the file the audio was actually transferred from — the device
+    // may have navigated elsewhere (currentFilename) since the transfer.
+    const saveKey = state.transferredFilename || state.currentFilename;
+    if (saveKey) {
+        try {
+            await saveTranscription(saveKey, {
+                text: state.transcriptionText,
+                words: state.words,
+                date: state.tp7RecordDate?.toISOString() || null,
+                duration: state.tp7FileDuration,
+                sampleRate: state.tp7SampleRate,
+                numTracks: state.tp7NumTracks,
+                transcribedAt: new Date().toISOString(),
+                provider: provider ? {
+                    id: provider.id,
+                    name: provider.name,
+                    endpoint: provider.endpoint,
+                    keyHeader: provider.keyHeader,
+                    params: provider.params
+                } : null
+            });
+        } catch (err) {
+            log(`Failed to save transcription: ${err.message}`, 'error');
+        }
     }
 }
 
@@ -367,6 +381,10 @@ function updateProviderMeta(provider) {
 export function displaySavedTranscription(data) {
     state.transcriptionText = data.text || '';
     state.words = data.words || [];
+
+    // Saved view has no transferred audio — stale timeline markers from the
+    // previous file would be highlighted by index otherwise.
+    if (elements.tp7Words) elements.tp7Words.innerHTML = '';
 
     elements.transcriptionEl.innerHTML = '';
     if (state.words.length > 0) {

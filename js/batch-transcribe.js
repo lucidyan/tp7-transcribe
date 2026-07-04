@@ -10,6 +10,7 @@ import { state } from './state.js';
 
 const DELAY_AFTER_LOAD_MS = 2500;
 const DELAY_AFTER_SEEK_MS = 500;
+const MAX_CONSECUTIVE_FAILURES = 3;
 
 let batchAborted = false;
 let batchRunning = false;
@@ -19,26 +20,46 @@ let batchRunning = false;
  * @param {Object} providers - Provider configurations
  */
 export async function startBatchTranscribe(providers) {
+    if (batchRunning) return;
+    batchRunning = true;
+
     if (!state.characteristic) {
         log('Connect to TP-7 first', 'error');
+        batchRunning = false;
         return;
     }
 
-    const transcriptions = await loadTranscriptions();
+    elements.transferBtn.disabled = true;
+    elements.transcribeBtn.disabled = true;
+    elements.transcribeAllBtn.textContent = 'Stop';
+    batchAborted = false;
+
+    let transcriptions;
+    try {
+        transcriptions = await loadTranscriptions();
+    } catch (err) {
+        log(`Batch init failed: ${err.message}`, 'error');
+        batchRunning = false;
+        restoreButtons();
+        return;
+    }
+
     const seen = getSeenFiles();
     const untranscribed = [...seen.entries()]
         .filter(([key]) => key.startsWith('recordings/') && !transcriptions[key]?.text);
 
     if (untranscribed.length === 0) {
-        log('No untranscribed files found', 'error');
+        log('No untranscribed files seen yet — scroll through your recordings on the TP-7 once so the app can discover them', 'error');
+        batchRunning = false;
+        restoreButtons();
         return;
     }
 
-    batchRunning = true;
-    batchAborted = false;
-    elements.transcribeAllBtn.textContent = 'Stop';
+    log(`Batch: ${untranscribed.length} file${untranscribed.length > 1 ? 's' : ''} to transcribe`);
 
-    log(`Batch: ${untranscribed.length} files to transcribe`);
+    let succeeded = 0;
+    let failed = 0;
+    let consecutiveFailures = 0;
 
     for (let i = 0; i < untranscribed.length; i++) {
         if (batchAborted) break;
@@ -63,25 +84,79 @@ export async function startBatchTranscribe(providers) {
 
             if (batchAborted) break;
 
+            // Verify device loaded the requested file
+            if (state.currentFilename !== filename) {
+                log(`Skipping ${filename}: device did not confirm file load`, 'error');
+                failed++;
+                consecutiveFailures++;
+                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                    log(`Stopping batch: ${MAX_CONSECUTIVE_FAILURES} consecutive failures`, 'error');
+                    break;
+                }
+                continue;
+            }
+
             // Transfer audio
             await runTransfer();
 
-            if (batchAborted || !state.lastWavBlob) break;
+            if (batchAborted) break;
+
+            if (!state.lastWavBlob) {
+                log(`Skipping ${filename}: transfer produced no audio`, 'error');
+                failed++;
+                consecutiveFailures++;
+                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                    log(`Stopping batch: ${MAX_CONSECUTIVE_FAILURES} consecutive failures`, 'error');
+                    break;
+                }
+                continue;
+            }
 
             // Transcribe
             const result = await transcribe(state.lastWavBlob, providers);
             if (result) {
-                displayTranscription(result, state.transferredSamples);
+                await displayTranscription(result, state.transferredSamples);
+                succeeded++;
+                consecutiveFailures = 0;
+            } else {
+                failed++;
+                consecutiveFailures++;
+                log(`Transcription failed for ${filename}`, 'error');
+                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                    log(`Stopping batch: ${MAX_CONSECUTIVE_FAILURES} consecutive failures — check API key/endpoint`, 'error');
+                    break;
+                }
             }
         } catch (err) {
             log(`Batch error on ${filename}: ${err.message}`, 'error');
+            failed++;
+            consecutiveFailures++;
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                log(`Stopping batch: ${MAX_CONSECUTIVE_FAILURES} consecutive failures`, 'error');
+                break;
+            }
         }
     }
 
     batchRunning = false;
+    restoreButtons();
+
+    if (batchAborted) {
+        log('Batch stopped by user', '');
+    } else if (failed === 0 && succeeded > 0) {
+        log(`Batch complete: ${succeeded} file${succeeded > 1 ? 's' : ''} transcribed`, 'success');
+    } else if (succeeded === 0 && failed > 0) {
+        log(`Batch failed: 0/${failed + succeeded} transcribed — check API key/endpoint`, 'error');
+    } else {
+        log(`Batch finished: ${succeeded} ok, ${failed} failed`, failed > 0 ? 'error' : 'success');
+    }
+}
+
+function restoreButtons() {
     elements.transcribeAllBtn.textContent = 'Transcribe All';
     elements.transcribeAllBtn.disabled = !state.characteristic;
-    log(batchAborted ? 'Batch stopped' : 'Batch complete', batchAborted ? '' : 'success');
+    elements.transferBtn.disabled = false;
+    elements.transcribeBtn.disabled = false;
 }
 
 /**

@@ -376,8 +376,8 @@ Send REQUEST_AUDIO with track number and sample range.
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 1 | Track number (0-5) |
-| 1 | 4 | Start sample (LE32, usually 0) |
-| 5 | 4 | End sample (LE32, use 0x7F7F7F7F for all) |
+| 1 | 4 | Start sample (7-bit LE: 4 bytes, each masked 0x7F, shifted by 0/7/14/21 bits; max 28-bit value) |
+| 5 | 4 | End sample (7-bit LE, same encoding; use 7F 7F 7F 7F for all samples) |
 
 ### Step 4: Receive Audio Data
 

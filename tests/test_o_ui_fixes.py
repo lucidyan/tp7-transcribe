@@ -371,7 +371,7 @@ class TestImportMerge:
             os.unlink(tmp)
 
     def test_import_preview_is_scrollable(self, page):
-        """Long text in conflict panes is scrollable via the parent container."""
+        """Long text scrolls inside each preview pane (capped height, not a giant card)."""
         long_text = "Word " * 200  # ~1000 chars
         populate_transcriptions(page, {
             "recordings/file.wav": {
@@ -393,45 +393,46 @@ class TestImportMerge:
                 page.click("#import-btn")
             fc_info.value.set_files(tmp)
             page.wait_for_selector("#importConflictModal.active", timeout=5000)
-            # The .conflict-sides parent scrolls both panes together
+            # Each preview pane is height-capped and scrolls its own overflow
             is_scrollable = page.evaluate("""() => {
-                const sides = document.querySelector('.conflict-sides');
-                return sides && sides.scrollHeight > sides.clientHeight;
+                const preview = document.querySelector('.conflict-side .preview');
+                return preview && preview.scrollHeight > preview.clientHeight;
             }""")
             assert is_scrollable
             page.click("#importConfirm")
         finally:
             os.unlink(tmp)
 
-    def test_import_preview_sync_scroll(self, page):
-        """Both preview panes scroll together via shared parent container."""
-        long_text = "Word " * 200
-        populate_transcriptions(page, {
-            "recordings/file.wav": {
-                "text": long_text, "words": [], "date": None,
-                "duration": 5, "sampleRate": 48000, "numTracks": 1,
-                "transcribedAt": None, "provider": None,
-            }
-        })
-        import_data = {
-            "recordings/file.wav": {
-                "text": long_text, "words": [], "date": None,
-                "duration": 5, "sampleRate": 48000, "numTracks": 1,
-                "transcribedAt": None, "provider": None,
-            }
+    def test_import_conflict_list_scrolls(self, page):
+        """Many conflicts: cards keep natural height and #conflict-list scrolls."""
+        entry = {
+            "text": "Some text.", "words": [], "date": None,
+            "duration": 5, "sampleRate": 48000, "numTracks": 1,
+            "transcribedAt": None, "provider": None,
         }
+        files = {f"recordings/file{i}.wav": dict(entry) for i in range(8)}
+        populate_transcriptions(page, files)
+        import_data = {k: dict(entry, text="Different text.") for k in files}
         tmp = _create_import_file(import_data)
         try:
             with page.expect_file_chooser() as fc_info:
                 page.click("#import-btn")
             fc_info.value.set_files(tmp)
             page.wait_for_selector("#importConflictModal.active", timeout=5000)
-            # The .conflict-sides container scrolls both sides together
-            is_scrollable = page.evaluate("""() => {
-                const sides = document.querySelector('.conflict-sides');
-                return sides && sides.scrollHeight > sides.clientHeight;
+            metrics = page.evaluate("""() => {
+                const list = document.getElementById('conflict-list');
+                const cards = list.querySelectorAll('.conflict-card');
+                const heights = [...cards].map(c => c.getBoundingClientRect().height);
+                return {
+                    cardCount: cards.length,
+                    listScrolls: list.scrollHeight > list.clientHeight,
+                    minCardHeight: Math.min(...heights),
+                };
             }""")
-            assert is_scrollable
+            assert metrics["cardCount"] == 8
+            # The regression this guards: cards compressed into unusable slivers
+            assert metrics["minCardHeight"] > 40
+            assert metrics["listScrolls"]
             page.click("#importConfirm")
         finally:
             os.unlink(tmp)

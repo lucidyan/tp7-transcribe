@@ -527,6 +527,7 @@ export function disconnect() {
         onDisconnected();  // bleDevice is null in USB mode → no auto-reconnect, just UI reset
         return;
     }
+    cancelReconnect();
     intentionalDisconnect = true;
     if (state.bleDevice && state.bleDevice.gatt.connected) {
         state.bleDevice.gatt.disconnect();

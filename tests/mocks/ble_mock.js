@@ -125,7 +125,6 @@
   let notificationCallback = null;
   let disconnectCallback = null;
   const allWrites = [];
-  let connectShouldFail = false;
   let requestDeviceShouldFail = false;
   let reconnectFailCount = 0; // number of reconnect attempts that should fail
   let reconnectAttempts = 0;
@@ -250,6 +249,33 @@
     sendNotification(Array.from(frameMidi(sysex)));
   }
 
+  /** Send RECORDING_STATE: 1=recording, 0=stopped */
+  function sendRecordingState(recording) {
+    const rid = nextRid();
+    const sysex = buildCmd(CMD.RECORDING_STATE, rid, [recording ? 1 : 0]);
+    sendNotification(Array.from(frameMidi(sysex)));
+  }
+
+  /** Send a GREETING response (device info string, e.g. "product:TP-7;version:1.2.3") */
+  function sendGreeting(infoStr) {
+    const enc = new TextEncoder();
+    const infoBytes = enc.encode(infoStr);
+    const rid = nextRid();
+    // Layout matches unit test (test_protocol.js buildGreetingPacket):
+    // F0 MFG(3) DEV PROTO(2) RID_LO GREETING RID_HI 0x00 ...infoBytes F7
+    const sysex = new Uint8Array([
+      SYSEX.START, SYSEX.MFG_1, SYSEX.MFG_2, SYSEX.MFG_3,
+      SYSEX.DEVICE, SYSEX.PROTO_1, SYSEX.PROTO_2,
+      rid & SYSEX.MAX_7BIT,
+      TE_CMD.GREETING,
+      (rid >> 7) & SYSEX.MAX_7BIT,
+      0x00,
+      ...infoBytes,
+      SYSEX.END
+    ]);
+    sendNotification(Array.from(frameMidi(sysex)));
+  }
+
   /** Trigger a BLE disconnection event */
   function triggerDisconnect() {
     if (disconnectCallback) disconnectCallback();
@@ -274,13 +300,38 @@
         setTimeout(() => sendMockTransferData(), 10);
       }
 
+      // Detect LOAD_FILE and respond with a TRACK_EVENT for that file
+      const loadFileIdx = arr.findIndex((b, i) =>
+        b === CMD.LOAD_FILE && i >= 5 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
+      );
+      if (loadFileIdx >= 0) {
+        setTimeout(() => {
+          // Extract folder\0filename\0 from the SysEx args after LOAD_FILE cmd
+          const argsStart = loadFileIdx + 1;
+          const argsEnd = arr.indexOf(SYSEX.END, argsStart);
+          const rawArgs = arr.slice(argsStart, argsEnd >= 0 ? argsEnd : arr.length);
+          const decoded = new TextDecoder().decode(new Uint8Array(rawArgs));
+          const parts = decoded.split('\0').filter(Boolean);
+          if (parts.length >= 2) {
+            sendTrackEvent(parts[0], parts[1], 48000, 480000, 1);
+          }
+        }, 50);
+      }
+
       return Promise.resolve();
     }
   };
 
-  /** Send mock audio transfer data (valid ADPCM that decodes to ~1s of audio) */
+  /** Send mock audio transfer data (valid ADPCM that decodes to ~1s of audio).
+   *
+   * Wire format per logical AUDIO_DATA message (matches js/lib/adpcm.js decodeADPCM):
+   *   [4-byte LE sample offset][predictor int16 BIG-ENDIAN][stepIndex][nibbles...]
+   *
+   * Over BLE the message is fragmented: DATA_FIRST carries the start, DATA_CONT
+   * continues. The decoder reassembles the fragments into one logical message, then
+   * decodes the independent ADPCM block starting at byte 4 (after the offset).
+   */
   function sendMockTransferData() {
-    // Allow tests to inject custom transfer packets
     if (customTransferData) {
       for (const pkt of customTransferData) {
         sendNotification([pkt.type, ...pkt.payload]);
@@ -288,29 +339,21 @@
       return;
     }
 
-    // DATA_FIRST: 5-byte BLE header + ADPCM data
-    // The ADPCM decoder (adpcm.js) does:
-    //   1. Concatenate payloads (DATA_FIRST skips first 5 bytes)
-    //   2. Skip leading zeros
-    //   3. Read 3-byte ADPCM header: predictor(int16 LE) + stepIndex(uint8)
-    //   4. Decode 4-bit nibbles from remaining bytes
+    // Build a valid logical AUDIO_DATA message:
+    //   offset LE32 = 0x00000000 (first block)
+    //   predictor BE int16 = 1 (0x00, 0x01)
+    //   stepIndex = 7
+    //   nibbles: 200 bytes of 0x11
+    const offsetLE32 = [0x00, 0x00, 0x00, 0x00];
+    const predictorBE = [0x00, 0x01]; // predictor=1 as big-endian int16
+    const stepIndex = [0x07];
+    const adpcmData = new Array(200).fill(0x11);
 
-    // Build valid ADPCM data:
-    // - 5 zero bytes (DATA_FIRST header, skipped by transfer.js)
-    // - ADPCM header: predictor=0 (2 bytes LE), stepIndex=7 (1 byte)
-    // - Encoded nibbles: ~8000 bytes = ~1 second at 16kHz (4-bit = 2 samples/byte)
-    const dataFirstHeader = [0x00, 0x00, 0x00, 0x00, 0x00];
-    // Need non-zero byte to stop the "skip leading zeros" logic
-    // ADPCM header: predictor=1 (LE: 0x01, 0x00), stepIndex=7
-    const adpcmHeader = [0x01, 0x00, 0x07];
-    // ADPCM encoded audio: nibble pairs (silence = 0x00 nibbles)
-    const adpcmData = new Array(200).fill(0x11); // non-zero nibbles for valid decode
-
-    const firstPayload = [...dataFirstHeader, ...adpcmHeader, ...adpcmData];
+    const firstPayload = [...offsetLE32, ...predictorBE, ...stepIndex, ...adpcmData];
     const firstPacket = [PKT.DATA_FIRST, ...firstPayload];
     sendNotification(firstPacket);
 
-    // Several DATA_CONT packets (no 5-byte header skip)
+    // DATA_CONT packets continue the nibble stream of the same logical message
     for (let i = 0; i < 20; i++) {
       const contData = new Array(200).fill(0x11);
       const contPacket = [PKT.DATA_CONT, ...contData];
@@ -415,11 +458,12 @@
     sendPositionEvent,
     sendPlaybackState,
     sendSessionActive,
+    sendRecordingState,
+    sendGreeting,
     sendNotification,
     triggerDisconnect,
     allWrites,
     get notificationCallback() { return notificationCallback; },
-    set connectShouldFail(v) { connectShouldFail = v; },
     set requestDeviceShouldFail(v) { requestDeviceShouldFail = v; },
     set reconnectFailCount(v) { reconnectFailCount = v; reconnectAttempts = 0; },
     get reconnectAttempts() { return reconnectAttempts; },
@@ -429,7 +473,6 @@
       allWrites.length = 0;
       notificationCallback = null;
       disconnectCallback = null;
-      connectShouldFail = false;
       requestDeviceShouldFail = false;
       reconnectFailCount = 0;
       reconnectAttempts = 0;

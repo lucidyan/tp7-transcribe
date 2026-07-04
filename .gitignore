@@ -21,7 +21,6 @@ Thumbs.db
 # Temp
 *.log
 *.tmp
-RELEASE-REVIEW.md
 
-# Test persistent browser profile
-.chromium-profile-real/
+# Local-only private material (internal docs, experiments, device captures)
+.private/

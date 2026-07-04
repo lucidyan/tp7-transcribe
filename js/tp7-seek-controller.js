@@ -50,9 +50,11 @@ export function initTp7SeekController(onSeek) {
     elements.tp7Seek.addEventListener('change', handleTp7SeekRelease);
     elements.tp7Seek.addEventListener('mouseup', handleTp7SeekRelease);
     elements.tp7Seek.addEventListener('touchend', handleTp7SeekRelease, { passive: true });
+    elements.tp7Seek.addEventListener('touchcancel', handleTp7SeekRelease, { passive: true });
 
     elements.tp7Seek.addEventListener('touchstart', (event) => {
         event.preventDefault();
+        seekFired = false;
         state.sliderDragging = true;
         updateSliderFromTouch(event);
     }, { passive: false });

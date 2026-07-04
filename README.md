@@ -31,6 +31,7 @@ Official TP-7 app uses on-device Whisper (base/small models). Results are poor:
 - **ElevenLabs Scribe** - Best quality, audio event detection ([docs](https://elevenlabs.io/docs/api-reference/speech-to-text/convert))
 - **OpenAI Whisper** - Reliable, widely used ([docs](https://platform.openai.com/docs/api-reference/audio/createTranscription))
 - **Groq** - Fastest, free tier available ([docs](https://console.groq.com/docs/speech-text))
+- **Local Whisper (whisper.cpp)** - Offline, no API key needed (localhost)
 
 ### Add Your Own
 
@@ -38,7 +39,6 @@ Any OpenAI-compatible API works:
 - Custom endpoint URL
 - Custom auth headers
 - Custom request parameters
-- Local whisper servers (faster-whisper, whisper.cpp)
 
 ## Features
 
@@ -56,15 +56,31 @@ Any OpenAI-compatible API works:
 | Chrome/Edge/Brave (Desktop) | Bluetooth + USB MIDI |
 | Chrome (Android) | Bluetooth |
 | [Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055) (iOS) | Bluetooth |
-| Safari, Firefox | No Web Bluetooth/Web MIDI SysEx |
+| Firefox | No Web Bluetooth; USB MIDI with SysEx supported (FF 108+, untested) |
+| Safari | No Web Bluetooth or Web MIDI |
 
 ## Quick Start
 
-1. Open app in supported browser
-2. Pick transport (Bluetooth / USB MIDI) → **Connect** → select TP-7
-3. **Transfer** → download audio
-4. **Settings** → add API key
-5. **Transcribe**
+### Run Locally
+
+Web Bluetooth and Web MIDI SysEx require HTTPS. See [docs/DEV.md](docs/DEV.md) for full details.
+
+```bash
+# Generate self-signed certs (one time)
+openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes -subj '/CN=localhost'
+
+# Start dev server
+python3 serve.py
+```
+
+Open https://localhost:8443 (accept the certificate warning).
+
+### Usage
+
+1. Pick transport (Bluetooth / USB MIDI) → **Connect** → select TP-7
+2. **Transfer** → download audio
+3. **Settings** → add API key
+4. **Transcribe**
 
 ## Technical
 

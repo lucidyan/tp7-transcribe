@@ -2,7 +2,7 @@
 # Capture Bluetooth logs on macOS
 # Run this BEFORE connecting the TP-7 app
 
-LOGDIR="$(dirname "$0")/logs"
+LOGDIR="$(cd "$(dirname "$0")" && pwd)/logs"
 TS=$(date +"%Y%m%d_%H%M%S")
 LOGFILE="${LOGDIR}/bt_${TS}.log"
 

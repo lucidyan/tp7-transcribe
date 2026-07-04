@@ -19,6 +19,17 @@ from tests.helpers import (
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
+def page_errors(page):
+    """Collect uncaught JS exceptions via pageerror listener.
+
+    Returns a list that tests can assert is empty at the end.
+    """
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    return errors
+
+
+@pytest.fixture()
 def ready_page(page):
     """Connected + track loaded + transferred (real BLE transfer)."""
     connect_device(page)
@@ -66,106 +77,111 @@ def _set_custom_transfer(page, packets_js):
     page.evaluate(f"window.__bleMock.customTransferData = {packets_js}")
 
 
-def test_adpcm_empty_packets_no_crash(page):
-    """No DATA packets → empty samples → no crash."""
+def test_adpcm_empty_packets_no_crash(page, page_errors):
+    """No DATA packets → transfer timeout error → no crash."""
     connect_device(page)
     send_track_event(page)
     _set_custom_transfer(page, "[]")  # send zero packets
     page.click("#transfer-btn")
-    # Transfer will stall and eventually complete (no packets arrive)
-    page.wait_for_timeout(8000)
-    # Page should not have crashed
-    assert page.evaluate("document.title") is not None
+    wait_for_log(page, "Transfer error", timeout=20000)
+    assert page_errors == []
+    assert not is_disabled(page, "#transfer-btn")
 
 
-def test_adpcm_all_zero_payload(page):
-    """Payload all zeros → skip-zeros exhausts data → no crash."""
+def test_adpcm_all_zero_payload(page, page_errors):
+    """Payload all zeros (offset=0, predictor=0, stepIndex=0, zero nibbles) → no crash."""
     connect_device(page)
     send_track_event(page)
+    # [offset LE32=0][predictor BE=0x0000][stepIndex=0][zero nibbles]
     _set_custom_transfer(page, """[
         {type: 0x02, payload: new Array(210).fill(0)}
     ]""")
     page.click("#transfer-btn")
-    page.wait_for_timeout(8000)
-    assert page.evaluate("document.title") is not None
+    wait_for_log(page, "Transfer complete", timeout=15000)
+    assert page_errors == []
 
 
-def test_adpcm_single_byte_payload(page):
-    """1 byte after DATA_FIRST header → predictor reads undefined → no crash."""
+def test_adpcm_single_byte_payload(page, page_errors):
+    """Only 5 bytes (offset + 1 extra) → too short for ADPCM header → no crash."""
     connect_device(page)
     send_track_event(page)
-    # DATA_FIRST (0x02): 5 zero header bytes + 1 non-zero byte (not enough for ADPCM header)
+    # 4-byte offset + 1 byte is too short (need offset(4) + predictor(2) + stepIndex(1) = 7 min)
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x01]}
+        {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x01]}
     ]""")
     page.click("#transfer-btn")
-    page.wait_for_timeout(8000)
-    assert page.evaluate("document.title") is not None
+    wait_for_log(page, "Transfer complete", timeout=15000)
+    assert page_errors == []
 
 
-def test_adpcm_two_byte_payload(page):
-    """2 bytes → stepIndex undefined → STEP_TABLE[NaN] → no crash."""
+def test_adpcm_two_byte_payload(page, page_errors):
+    """6 bytes (offset + predictor only, no stepIndex) → short block → no crash."""
     connect_device(page)
     send_track_event(page)
+    # 4-byte offset + 2-byte predictor, missing stepIndex
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x01, 0x00]}
+        {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x00, 0x01]}
     ]""")
     page.click("#transfer-btn")
-    page.wait_for_timeout(8000)
-    assert page.evaluate("document.title") is not None
+    wait_for_log(page, "Transfer complete", timeout=15000)
+    assert page_errors == []
 
 
-def test_adpcm_header_only_no_nibbles(page):
-    """Valid 3-byte ADPCM header, no nibble data → empty samples → no crash."""
+def test_adpcm_header_only_no_nibbles(page, page_errors):
+    """Valid 7-byte message (offset+header), no nibble data → zero samples → no crash."""
     connect_device(page)
     send_track_event(page)
+    # [offset LE32=0][predictor BE=0x0001][stepIndex=7] — no nibbles
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x01, 0x00, 0x07]}
+        {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07]}
     ]""")
     page.click("#transfer-btn")
-    page.wait_for_timeout(8000)
-    assert page.evaluate("document.title") is not None
+    wait_for_log(page, "Transfer complete", timeout=15000)
+    assert page_errors == []
 
 
-def test_adpcm_constant_value_signal(page):
-    """All nibbles 0x00 → RMS≈0 → scale=Infinity → no crash, transfer completes."""
+def test_adpcm_constant_value_signal(page, page_errors):
+    """All nibbles 0x00 → RMS=0 → normalize divides by 1 → no crash."""
     connect_device(page)
     send_track_event(page)
-    # Valid header + 200 bytes of 0x00 nibbles
+    # [offset LE32][predictor BE=0x0001][stepIndex=7][zero nibbles]
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x01, 0x00, 0x07, ...new Array(200).fill(0x00)]},
+        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x01, 0x07, ...new Array(200).fill(0x00)]},
         ...Array.from({length: 5}, () => ({type: 0x03, payload: new Array(200).fill(0x00)}))
     ]""")
     page.click("#transfer-btn")
     wait_for_log(page, "Transfer complete", timeout=15000)
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
-def test_adpcm_max_step_index(page):
+def test_adpcm_max_step_index(page, page_errors):
     """stepIndex=88 (max), nibbles=0xFF → max delta swings → no crash."""
     connect_device(page)
     send_track_event(page)
+    # [offset LE32][predictor BE=0x0000][stepIndex=88][0xFF nibbles]
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x00, 0x00, 88, ...new Array(200).fill(0xFF)]},
+        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x00, 88, ...new Array(200).fill(0xFF)]},
         ...Array.from({length: 5}, () => ({type: 0x03, payload: new Array(200).fill(0xFF)}))
     ]""")
     page.click("#transfer-btn")
     wait_for_log(page, "Transfer complete", timeout=15000)
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
-def test_adpcm_large_transfer(page):
+def test_adpcm_large_transfer(page, page_errors):
     """100 DATA_CONT packets → memory/timing stress → transfer completes."""
     connect_device(page)
     send_track_event(page)
+    # [offset LE32][predictor BE=0x0001][stepIndex=7][nibbles]
     _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0,0,0,0,0, 0x01, 0x00, 0x07, ...new Array(200).fill(0x11)]},
+        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x01, 0x07, ...new Array(200).fill(0x11)]},
         ...Array.from({length: 100}, () => ({type: 0x03, payload: new Array(200).fill(0x11)}))
     ]""")
     page.click("#transfer-btn")
     wait_for_log(page, "Transfer complete", timeout=30000)
     log = get_log_text(page)
     assert "Decoded" in log
+    assert page_errors == []
 
 
 # ===========================================================================
@@ -337,16 +353,13 @@ def test_api_truncated_json(ready_page):
 # Section 3: BLE Edge Cases (10 tests)
 # ===========================================================================
 
-def test_ble_zero_sample_rate(page):
+def test_ble_zero_sample_rate(page, page_errors):
     """TRACK_EVENT with sample_rate=0 → no division error, page stays alive."""
     connect_device(page)
     send_track_event(page, sample_rate=0, num_frames=0)
-    # With sampleRate=0 the code sets duration=0 and skips updating the element.
-    # Duration element keeps its default "--:--" or stays unchanged.
     duration = get_element_text(page, "#tp7-duration")
-    # Key assertion: no crash/NaN, page is still functional
     assert "NaN" not in duration
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 def test_ble_very_long_filename(page):
@@ -363,13 +376,13 @@ def test_ble_very_long_filename(page):
     assert long_name[:10] in fname
 
 
-def test_ble_position_beyond_duration(page):
+def test_ble_position_beyond_duration(page, page_errors):
     """Position 15000ms in 10s file → slider clamped, no crash."""
     connect_device(page)
     send_track_event(page, sample_rate=48000, num_frames=480000)  # 10s
     page.evaluate("window.__bleMock.sendPositionEvent(15000)")
     page.wait_for_timeout(500)
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 def test_ble_position_zero(page):
@@ -382,19 +395,21 @@ def test_ble_position_zero(page):
     assert "0:00" in time_text
 
 
-def test_ble_disconnect_during_transfer(page):
-    """Disconnect during transfer → app recovers (reconnect or error logged)."""
+def test_ble_disconnect_during_transfer(page, page_errors):
+    """Disconnect during transfer → Transfer error logged, no stale audio."""
     connect_device(page)
     send_track_event(page)
+    # Prevent auto-reconnect so characteristic stays null
+    page.evaluate("window.__bleMock.reconnectFailCount = 10")
     page.click("#transfer-btn")
     page.wait_for_timeout(500)
     page.evaluate("window.__bleMock.triggerDisconnect()")
-    # The app auto-reconnects, so it may be back to Connected.
-    # The key test is that the page survives without crashing.
-    page.wait_for_timeout(5000)
+    wait_for_log(page, "Transfer error", timeout=10000)
     log = get_log_text(page)
-    # Should see either disconnect/reconnect messages or transfer error
-    assert "Disconnected" in log or "Reconnect" in log or "Transfer" in log
+    assert "Transfer error" in log
+    btn_text = get_element_text(page, "#transfer-btn")
+    assert "Transferring" not in btn_text
+    assert page_errors == []
 
 
 def test_ble_rapid_track_events(page):
@@ -444,29 +459,27 @@ def test_ble_unknown_packet_type(page):
     assert "174950" in fname
 
 
-def test_ble_empty_notification(page):
+def test_ble_empty_notification(page, page_errors):
     """0-byte notification → no crash."""
     connect_device(page)
     page.evaluate("window.__bleMock.sendNotification([])")
     page.wait_for_timeout(500)
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 # ===========================================================================
 # Section 4: Storage Edge Cases (8 tests)
 # ===========================================================================
 
-def test_storage_tampered_iv(page):
+def test_storage_tampered_iv(page, page_errors):
     """Corrupt IV bytes in encrypted data → app loads with empty transcriptions."""
-    # Store valid encrypted data first
     populate_transcriptions(page, {
         "recordings/test.wav": {"text": "test", "words": []}
     })
-    # Tamper with the IV
     page.evaluate("""() => {
         const raw = localStorage.getItem('tp7_transcriptions_enc');
         const parsed = JSON.parse(raw);
-        parsed.iv = parsed.iv.map(b => b ^ 0xFF);  // flip all bits
+        parsed.iv = parsed.iv.map(b => b ^ 0xFF);
         localStorage.setItem('tp7_transcriptions_enc', JSON.stringify(parsed));
     }""")
     page.reload(wait_until="networkidle")
@@ -474,11 +487,10 @@ def test_storage_tampered_iv(page):
         "() => document.getElementById('log')?.textContent.includes('Ready')",
         timeout=10000,
     )
-    # App should load without crashing
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
-def test_storage_tampered_ciphertext(page):
+def test_storage_tampered_ciphertext(page, page_errors):
     """Flip bytes in data array → same graceful recovery."""
     populate_transcriptions(page, {
         "recordings/test.wav": {"text": "test", "words": []}
@@ -486,7 +498,7 @@ def test_storage_tampered_ciphertext(page):
     page.evaluate("""() => {
         const raw = localStorage.getItem('tp7_transcriptions_enc');
         const parsed = JSON.parse(raw);
-        parsed.data = parsed.data.map(b => b ^ 0xFF);  // flip all bits
+        parsed.data = parsed.data.map(b => b ^ 0xFF);
         localStorage.setItem('tp7_transcriptions_enc', JSON.stringify(parsed));
     }""")
     page.reload(wait_until="networkidle")
@@ -494,7 +506,7 @@ def test_storage_tampered_ciphertext(page):
         "() => document.getElementById('log')?.textContent.includes('Ready')",
         timeout=10000,
     )
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 def test_storage_quota_exceeded(page):
@@ -523,9 +535,8 @@ def test_storage_quota_exceeded(page):
     assert len(text) > 0
 
 
-def test_storage_import_extra_fields(page):
+def test_storage_import_extra_fields(page, page_errors):
     """Import JSON with unknown fields → no error, fields preserved."""
-    # Create a file with unknown fields and import it
     page.evaluate("""async () => {
         const data = {
             "recordings/test.wav": {
@@ -538,11 +549,9 @@ def test_storage_import_extra_fields(page):
         const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
         const file = new File([blob], 'import.json', {type: 'application/json'});
 
-        // Manually call import logic
         const text = await file.text();
         const imported = JSON.parse(text);
 
-        // Encrypt and store
         const passphrase = location.origin + ':tp7-transcriptions';
         const enc = new TextEncoder();
         const material = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
@@ -561,7 +570,7 @@ def test_storage_import_extra_fields(page):
         "() => document.getElementById('log')?.textContent.includes('Ready')",
         timeout=10000,
     )
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 def test_storage_import_empty_object(page):
@@ -602,7 +611,8 @@ def test_storage_import_empty_object(page):
         "() => document.getElementById('log')?.textContent.includes('Ready')",
         timeout=10000,
     )
-    assert page.evaluate("document.title") is not None
+    log = get_log_text(page)
+    assert "Ready" in log
 
 
 def test_storage_import_array(page):
@@ -626,7 +636,7 @@ def test_storage_import_array(page):
     assert result is not None
 
 
-def test_storage_missing_key(page):
+def test_storage_missing_key(page, page_errors):
     """Remove storage key entirely → loadTranscriptions returns {}."""
     page.evaluate("localStorage.removeItem('tp7_transcriptions_enc')")
     page.reload(wait_until="networkidle")
@@ -634,7 +644,7 @@ def test_storage_missing_key(page):
         "() => document.getElementById('log')?.textContent.includes('Ready')",
         timeout=10000,
     )
-    assert page.evaluate("document.title") is not None
+    assert page_errors == []
 
 
 def test_storage_huge_entry(page):

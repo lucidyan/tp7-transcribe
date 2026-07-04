@@ -695,8 +695,8 @@ body.modal-open { overflow: hidden; position: fixed; width: 100%; height: 100%; 
 #importConflictModal #conflict-list {
     flex: 1;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .modal-title {
@@ -903,13 +903,11 @@ body.modal-open { overflow: hidden; position: fixed; width: 100%; height: 100%; 
 }
 
 #importConflictModal #conflict-list .conflict-card {
-    flex: 1;
-    min-height: 0;
+    flex-shrink: 0;
 }
 
 #importConflictModal #conflict-list .conflict-sides {
-    flex: 1;
-    min-height: 0;
+    flex-shrink: 0;
 }
 
 .conflict-card.resolved {
@@ -961,6 +959,8 @@ body.modal-open { overflow: hidden; position: fixed; width: 100%; height: 100%; 
     color: var(--text);
     line-height: 1.4;
     word-break: break-word;
+    max-height: 8em;
+    overflow-y: auto;
 }
 
 .conflict-side.chosen {

@@ -92,16 +92,19 @@ function handleFileClick(e, filename, data) {
     e.currentTarget.classList.add('active');
 
     if (state.characteristic) {
-        // Connected: load file on device
+        // Connected: load file on device — don't pre-set currentFilename here;
+        // let TRACK_EVENT own it so resetTrackState fires and clears stale audio.
         tp7LoadFile(folder, file);
         log(`Loading ${filename} on TP-7`);
-        // Also show saved transcription if available
         if (data.text) {
-            state.currentFilename = filename;
             displaySavedTranscription(data);
         }
     } else if (data.text) {
-        // Disconnected with transcription: show text
+        // Disconnected with transcription: clear stale audio state so Transcribe
+        // can't attribute old audio to this file.
+        state.transferredSamples = null;
+        state.transferredFilename = null;
+        state.lastWavBlob = null;
         state.currentFilename = filename;
         displaySavedTranscription(data);
         log(`Showing saved transcription for ${filename}`);

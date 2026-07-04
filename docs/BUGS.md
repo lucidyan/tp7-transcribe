@@ -4,22 +4,11 @@
 
 ### 2026-01-30
 
-- [ ] **P1: BLE session times out during transcription**
+- [ ] **P2: BLE session times out during transcription**
 
-  TP-7 device has session timeout (~30s?). While waiting for transcription API (10-30+ sec), BLE disconnects. Device exits APP mode, need to reconnect after.
+  TP-7 device has session timeout (~30s?). While waiting for transcription API (10-30+ sec), BLE disconnects. Auto-reconnect now restores the session (GREETING + START_SESSION), but keepalive during the API call is not yet implemented — the disconnect still interrupts the user's flow.
 
-  Fixes: keepalive ping during API call, or restart session after transcribe.
-
-- [ ] **P1: Recording Mode Breaks UI**
-
-  When user starts recording on TP-7 hardware (REC button), app UI breaks:
-  - Track filename remains stale from previous file
-  - Playback controls don't work (device in recording mode)
-  - Track duration/slider position incorrect
-
-  Fix: Handle RECORDING_STATE=1 - disable controls, show "Recording...", clear stale data. On RECORDING_STATE=0 - re-request track info via START_SESSION.
-
-  Workaround: Disconnect and reconnect after recording complete.
+  Remaining fix: send keepalive pings while the API call is in flight.
 
 - [ ] **P2: No visual indicator of playback position when paused**
 
@@ -30,6 +19,11 @@
 ---
 
 ## Fixed
+
+### 2026-07-04
+
+- [x] Recording Mode Breaks UI - applyRecordingState() disables seek/stop, shows "REC", clears stale position/duration on RECORDING_STATE=1; re-enables on 0
+- [x] BLE auto-reconnect - attemptReconnect() restores GATT, restarts session (GREETING + START_SESSION) on unintentional disconnect
 
 ### 2026-01-30
 

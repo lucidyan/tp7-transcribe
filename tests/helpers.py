@@ -5,8 +5,13 @@ import json
 import time
 
 
-def wait_for_log(page, text: str, timeout: int = 5000) -> bool:
-    """Wait for #log to contain the given text."""
+def wait_for_log(page, text: str, timeout: int = 5000, *, must_succeed: bool = True) -> bool:
+    """Wait for #log to contain the given text.
+
+    Raises on timeout by default (must_succeed=True) so gating fixtures don't
+    silently pass through without the expected log message.
+    Set must_succeed=False for best-effort checks where timeout is acceptable.
+    """
     try:
         page.wait_for_function(
             f"() => document.getElementById('log')?.textContent.includes({json.dumps(text)})",
@@ -14,6 +19,8 @@ def wait_for_log(page, text: str, timeout: int = 5000) -> bool:
         )
         return True
     except Exception:
+        if must_succeed:
+            raise
         return False
 
 

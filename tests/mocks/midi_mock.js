@@ -98,17 +98,29 @@
     sendMidiMessage(buildPackedCommandSysex([CMD.AUDIO_DATA, ...payload]));
   }
 
+  /** Send mock USB MIDI transfer data.
+   *
+   * Over USB each AUDIO_DATA SysEx carries one complete logical message:
+   *   [4-byte LE sample offset][predictor int16 BIG-ENDIAN][stepIndex][nibbles...]
+   * The parser (protocol.js parseAudioData) unpacks the SysEx and emits an
+   * 'audio_block' packet with the raw message bytes above.
+   */
   function sendMockTransferData() {
     if (customTransferData) {
       for (const payload of customTransferData) sendAudioData(payload);
       return;
     }
 
-    const adpcmHeader = [0x01, 0x00, 0x07];
+    // Each sendAudioData call wraps payload as AUDIO_DATA SysEx.
+    // Payload = [offset LE32][predictor BE int16][stepIndex][nibbles]
+    const offsetLE32 = [0x00, 0x00, 0x00, 0x00];
+    const predictorBE = [0x00, 0x01]; // predictor=1, big-endian
+    const stepIndex = [0x07];
     const adpcmData = new Array(200).fill(0x11);
-    sendAudioData([...adpcmHeader, ...adpcmData]);
+    sendAudioData([...offsetLE32, ...predictorBE, ...stepIndex, ...adpcmData]);
     for (let i = 0; i < 20; i++) {
-      sendAudioData(new Array(200).fill(0x11));
+      const offset = uint32ToLE((i + 1) * 400); // sequential offsets
+      sendAudioData([...offset, ...predictorBE, ...stepIndex, ...new Array(200).fill(0x11)]);
     }
   }
 
@@ -131,6 +143,20 @@
         b === CMD.REQUEST_AUDIO && i >= 10 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
       );
       if (hasRequestAudio) setTimeout(sendMockTransferData, 10);
+
+      const loadFileIdx = arr.findIndex((b, i) =>
+        b === CMD.LOAD_FILE && i >= 10 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
+      );
+      if (loadFileIdx >= 0) {
+        setTimeout(() => {
+          const argsStart = loadFileIdx + 1;
+          const argsEnd = arr.indexOf(SYSEX.END, argsStart);
+          const rawArgs = arr.slice(argsStart, argsEnd >= 0 ? argsEnd : arr.length);
+          const decoded = new TextDecoder().decode(new Uint8Array(rawArgs));
+          const parts = decoded.split('\0').filter(Boolean);
+          if (parts.length >= 2) sendTrackEvent(parts[0], parts[1], 48000, 480000, 1);
+        }, 50);
+      }
     }
   };
 

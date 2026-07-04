@@ -17,6 +17,12 @@ import { loadTranscriptions, exportTranscriptions, importTranscriptions } from '
 import { initFileBrowser, refreshFileList } from './file-browser.js';
 import { startBatchTranscribe, stopBatchTranscribe, isBatchRunning } from './batch-transcribe.js';
 
+function safeTransport(promise) {
+    if (promise && typeof promise.catch === 'function') {
+        promise.catch(err => log(`Transport error: ${err.message}`, 'error'));
+    }
+}
+
 function bindStaticEvents(providerSettingsController) {
     elements.settingsToggle.addEventListener('click', () => {
         elements.settingsBlock.classList.toggle('collapsed');
@@ -33,15 +39,12 @@ function bindStaticEvents(providerSettingsController) {
     initCopyButtons();
 
     elements.tp7PlayBtn.addEventListener('click', () => {
-        if (state.tp7Playing) {
-            tp7Pause();
-        } else {
-            tp7Play();
-        }
+        const p = state.tp7Playing ? tp7Pause() : tp7Play();
+        safeTransport(p);
     });
 
-    elements.tp7StopBtn.addEventListener('click', tp7Stop);
-    elements.deviceMuteBtn.addEventListener('click', () => tp7MuteDevice(!state.tp7DeviceMuted));
+    elements.tp7StopBtn.addEventListener('click', () => safeTransport(tp7Stop()));
+    elements.deviceMuteBtn.addEventListener('click', () => safeTransport(tp7MuteDevice(!state.tp7DeviceMuted)));
     elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly'));
     elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly'));
 
@@ -77,6 +80,12 @@ function bindStaticEvents(providerSettingsController) {
     });
 
     // Import conflict modal buttons
+    const importCancelBtn = document.getElementById('importCancel');
+    if (importCancelBtn) {
+        importCancelBtn.addEventListener('click', () => {
+            closeImportModal(elements.importConflictModal);
+        });
+    }
     elements.importKeepAll.addEventListener('click', () => {
         elements.conflictList.querySelectorAll('.conflict-card').forEach(card => {
             setConflictChoice(card, 'keep');
@@ -122,13 +131,16 @@ function createTranscribeHandler(providerSettingsController) {
             return;
         }
 
+        elements.transcribeBtn.disabled = true;
+
         // Retranscribe warning
         const transcriptions = await loadTranscriptions();
         if (state.currentFilename && transcriptions[state.currentFilename]?.text) {
-            if (!confirm('This file already has a transcription. Overwrite?')) return;
+            if (!confirm('This file already has a transcription. Overwrite?')) {
+                elements.transcribeBtn.disabled = false;
+                return;
+            }
         }
-
-        elements.transcribeBtn.disabled = true;
         const startTime = Date.now();
         const dots = ['.', '..', '...'];
         let tick = 0;
@@ -143,7 +155,7 @@ function createTranscribeHandler(providerSettingsController) {
             const providers = providerSettingsController.getProviders();
             const result = await transcribe(state.lastWavBlob, providers);
             if (result) {
-                displayTranscription(result, state.transferredSamples);
+                await displayTranscription(result, state.transferredSamples);
                 refreshFileList();
             }
         } catch (error) {
@@ -319,10 +331,11 @@ function initTransportAvailability() {
         elements.transportSelect.value = 'ble';
     }
 
-    if (!bluetoothAvailable) {
+    if (!bluetoothAvailable && !usbMidiAvailable) {
+        warnings.push('This browser supports neither Web Bluetooth nor Web MIDI. Use Chrome or Edge on desktop/Android, or Bluefy on iOS.');
+    } else if (!bluetoothAvailable) {
         warnings.push('Bluetooth unavailable; use USB MIDI in Chrome/Edge if your TP-7 is wired.');
-    }
-    if (!usbMidiAvailable) {
+    } else if (!usbMidiAvailable) {
         warnings.push('USB MIDI unavailable; use Bluetooth in a Web Bluetooth browser.');
     }
 

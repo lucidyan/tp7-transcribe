@@ -21,6 +21,7 @@ MOCK_DIR = pathlib.Path(__file__).resolve().parent / "mocks"
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_device: requires physical TP-7 via BLE")
+    config.addinivalue_line("markers", "live_api: requires internet access to provider APIs")
 
 
 def pytest_collection_modifyitems(config, items):

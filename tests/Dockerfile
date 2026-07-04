@@ -13,8 +13,5 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && \
 WORKDIR /app
 COPY . .
 
-# Generate self-signed cert if not present
-RUN test -f cert.pem || openssl req -x509 -newkey rsa:2048 -keyout key.pem \
-    -out cert.pem -days 365 -nodes -subj '/CN=localhost'
-
-CMD ["sh", "-c", "python serve.py & sleep 2 && pytest tests/ -v --tb=short"]
+# Cert generation moved to CMD so it runs after the volume mount
+CMD ["sh", "-c", "test -f cert.pem || openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 365 -nodes -subj '/CN=localhost' && python serve.py & sleep 2 && pytest tests/ -v --tb=short"]

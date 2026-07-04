@@ -81,6 +81,8 @@ export function createProviderSettingsController() {
         const apiKey = await loadApiKey(providerId);
         elements.apiKeyInput.value = apiKey ? '••••••••' : '';
         elements.apiKeyInput.dataset.hasKey = apiKey ? 'true' : 'false';
+        removeClearKeyBtn();
+        if (apiKey) addClearKeyBtn();
 
         elements.paramsJson.value = localStorage.getItem(getProviderStorageKey(providerId, STORAGE.paramsSuffix))
             || JSON.stringify(config.defaultParams, null, 2);
@@ -209,19 +211,62 @@ export function createProviderSettingsController() {
         log(`Deleted: ${provider.name}`, 'success');
     }
 
+    function addClearKeyBtn() {
+        if (document.getElementById('clear-api-key-btn')) return;
+        const btn = document.createElement('button');
+        btn.id = 'clear-api-key-btn';
+        btn.type = 'button';
+        btn.textContent = 'Clear key';
+        btn.style.cssText = 'margin-left:0.5em;font-size:0.85em;';
+        btn.addEventListener('click', async () => {
+            await saveApiKey(elements.providerSelect.value, '');
+            elements.apiKeyInput.value = '';
+            elements.apiKeyInput.dataset.hasKey = 'false';
+            removeClearKeyBtn();
+            log('API key cleared', 'success');
+        });
+        elements.apiKeyInput.parentNode.appendChild(btn);
+    }
+
+    function removeClearKeyBtn() {
+        const btn = document.getElementById('clear-api-key-btn');
+        if (btn) btn.remove();
+    }
+
     function bindEvents() {
         elements.providerSelect.addEventListener('change', async () => {
             localStorage.setItem(STORAGE.selectedProvider, elements.providerSelect.value);
             await loadProviderSettings();
         });
 
+        elements.apiKeyInput.addEventListener('focus', () => {
+            if (elements.apiKeyInput.dataset.hasKey === 'true') {
+                elements.apiKeyInput.value = '';
+                elements.apiKeyInput.placeholder = 'Paste new key (leave empty to keep current)';
+            }
+        });
+
+        elements.apiKeyInput.addEventListener('blur', () => {
+            elements.apiKeyInput.placeholder = '';
+            const value = elements.apiKeyInput.value.trim();
+            if (!value && elements.apiKeyInput.dataset.hasKey === 'true') {
+                elements.apiKeyInput.value = '••••••••';
+            }
+        });
+
         elements.apiKeyInput.addEventListener('change', async () => {
             const value = elements.apiKeyInput.value.trim();
             if (!value || value === '••••••••') return;
+            if (value.includes('•')) {
+                elements.apiKeyInput.value = '••••••••';
+                return;
+            }
 
             await saveApiKey(elements.providerSelect.value, value);
             elements.apiKeyInput.value = '••••••••';
             elements.apiKeyInput.dataset.hasKey = 'true';
+            removeClearKeyBtn();
+            addClearKeyBtn();
             log('API key saved locally', 'success');
         });
 

@@ -85,8 +85,7 @@ def test_batch_button_restored(batch_page):
 
 
 def test_batch_error_continues(batch_page):
-    """If one file fails, batch continues to next."""
-    # Make the second fetch call fail
+    """If one file fails, batch continues to next (final message is 'Batch finished')."""
     batch_page.evaluate("""() => {
         let callCount = 0;
         const origFetch = window.fetch;
@@ -102,23 +101,28 @@ def test_batch_error_continues(batch_page):
     }""")
 
     batch_page.click("#transcribe-all-btn")
-    wait_for_log(batch_page, "Batch complete", timeout=60000)
+    wait_for_log(batch_page, "Batch finished", timeout=60000)
     log = get_log_text(batch_page)
-    assert "Batch complete" in log
+    assert "Batch finished" in log
+    assert "ok" in log and "failed" in log
 
 
 def test_batch_disconnect_stops(batch_page):
-    """Disconnecting during batch stops it."""
-    # Add delay to give us time to disconnect
+    """Disconnecting during batch stops it — 'Device disconnected' logged, button restored."""
     batch_page.evaluate("window.__fetchMock.setDelay(2000)")
+    # Prevent auto-reconnect so the characteristic stays null
+    batch_page.evaluate("window.__bleMock.reconnectFailCount = 10")
     batch_page.click("#transcribe-all-btn")
     batch_page.wait_for_timeout(500)
 
-    # Trigger disconnect
     batch_page.evaluate("window.__bleMock.triggerDisconnect()")
-    batch_page.wait_for_timeout(3000)
+    # Wait for the batch to notice the disconnect and finish
+    wait_for_log(batch_page, "Device disconnected", timeout=15000)
+    batch_page.wait_for_timeout(2000)
     log = get_log_text(batch_page)
-    assert "disconnected" in log.lower() or "Batch stopped" in log
+    assert "Device disconnected" in log
+    btn_text = get_element_text(batch_page, "#transcribe-all-btn")
+    assert "Transcribe All" in btn_text
 
 
 def test_batch_saves_each(batch_page):

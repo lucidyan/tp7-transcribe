@@ -62,7 +62,6 @@ export const BUILTIN_PROVIDERS = {
         keyHeader: 'Authorization',
         defaultParams: {
             response_format: 'verbose_json',
-            language: 'ru',
             temperature: 0
         }
     }
@@ -118,7 +117,15 @@ export async function loadApiKey(providerId) {
  * @returns {Providers}
  */
 export function loadProviders() {
-    const custom = JSON.parse(localStorage.getItem('custom_providers') || '{}');
+    let custom = {};
+    try {
+        const parsed = JSON.parse(localStorage.getItem('custom_providers') || '{}');
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            custom = parsed;
+        }
+    } catch {
+        // Corrupt localStorage value — ignore
+    }
     return { ...BUILTIN_PROVIDERS, ...custom };
 }
 

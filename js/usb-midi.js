@@ -8,7 +8,7 @@
 
 import { CMD, SYSEX } from './lib/constants.js';
 import { cmd, greeting, nextRid, wrapMidiMessage } from './lib/midi.js';
-import { sendSysex, handleIncoming, applyConnectedUI } from './ble.js';
+import { sendSysex, handleIncoming, applyConnectedUI, onDisconnected } from './ble.js';
 import { elements, log, sleep } from './ui.js';
 import { state } from './state.js';
 
@@ -34,6 +34,7 @@ function setConnectButtonAvailable(available) {
 }
 
 function clearUsbState() {
+    if (state.usbInput) state.usbInput.onmidimessage = null;
     state.transport = null;
     state.usbInput = null;
     state.usbOutput = null;
@@ -77,6 +78,15 @@ export async function connectUsb() {
         input.onmidimessage = (event) => {
             if (event.data[0] !== SYSEX.START) return;  // ignore clock/active-sensing/etc.
             handleIncoming(wrapMidiMessage(event.data));
+        };
+
+        access.onstatechange = (event) => {
+            const port = event.port;
+            if (port.state === 'disconnected' && (port === state.usbInput || port === state.usbOutput)) {
+                log('USB MIDI device disconnected', 'error');
+                clearUsbState();
+                onDisconnected();
+            }
         };
 
         applyConnectedUI(output.name || 'TP-7', 'USB MIDI');

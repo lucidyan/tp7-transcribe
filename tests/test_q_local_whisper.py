@@ -93,7 +93,7 @@ def test_builtin_local_provider_present(page):
     assert page.evaluate("document.getElementById('endpoint').value") == LOCAL_ENDPOINT
     assert page.evaluate("document.getElementById('keyHeader').value") == "Authorization"
     params_text = page.evaluate("document.getElementById('paramsJson').value")
-    assert "verbose_json" in params_text and "language" in params_text
+    assert "verbose_json" in params_text
 
 
 def test_local_http_endpoint_not_blocked(ready_page):
@@ -120,8 +120,8 @@ def test_local_whisper_no_api_key_needed(ready_page):
     assert sent is not None and "/inference" in sent["url"]
 
 
-def test_local_whisper_sends_language_and_format(ready_page):
-    """Configured params (language=ru, response_format) reach the server as form fields."""
+def test_local_whisper_sends_format_params(ready_page):
+    """Configured params (response_format, temperature) reach the server as form fields."""
     use_local_provider(ready_page)
     set_api_key(ready_page)
     ready_page.evaluate(INSTALL_LOCAL_FETCH)
@@ -129,8 +129,8 @@ def test_local_whisper_sends_language_and_format(ready_page):
     wait_for_transcribe_complete(ready_page)
     entries = ready_page.evaluate("window.__localReq && window.__localReq.entries") or {}
     assert "file" in entries
-    assert entries.get("language") == "ru"
     assert entries.get("response_format") == "verbose_json"
+    assert entries.get("temperature") == "0"
     auth = (ready_page.evaluate("window.__localReq && window.__localReq.headers") or {}).get("Authorization", "")
     assert auth.startswith("Bearer ")
 
@@ -149,12 +149,11 @@ def test_local_whisper_renders_segment_timestamps(ready_page):
     """)
     assert len(spans) == 2
     assert spans[0]["start"] == "0"
-    assert spans[1]["start"] == "1.6"   # second segment's timestamp preserved
+    assert spans[1]["start"] == "1.6"
 
-    # Timeline density uses word-level granularity: the 4 words nested in the 2
-    # segments are flattened to top-level and drive 4 markers (not 2 segment markers).
+    # Timeline uses segment-level markers when segments are present
     markers = ready_page.evaluate("document.querySelectorAll('#tp7-words .tp7-word').length")
-    assert markers == 4
+    assert markers == 2
 
     assert not has_class(ready_page, "#result-section", "hidden")
     text = ready_page.evaluate("document.getElementById('transcription')?.textContent || ''")
@@ -162,18 +161,17 @@ def test_local_whisper_renders_segment_timestamps(ready_page):
 
 
 def test_local_whisper_word_timestamps_surfaced(ready_page):
-    """whisper.cpp nests words in segments; the app flattens them to top-level so the
-    word-level timestamp path (density/seek) works, not just segment-level."""
+    """whisper.cpp nests words in segments; the app flattens them to result.words (used
+    for word-level seek), but display/timeline uses segments when segments exist."""
     use_local_provider(ready_page)
     set_api_key(ready_page)
     ready_page.evaluate(INSTALL_LOCAL_FETCH)
     ready_page.click("#transcribe-btn")
     wait_for_transcribe_complete(ready_page)
 
-    # Display keeps segment punctuation; the timeline density comes from the flattened
-    # word-level timestamps. 4 nested words → 4 markers at distinct per-word positions.
+    # Segments drive the timeline markers (2 segments → 2 markers at distinct positions)
     starts = ready_page.evaluate(
         "Array.from(document.querySelectorAll('#tp7-words .tp7-word')).map(m => m.style.left)"
     )
-    assert len(starts) == 4  # one marker per word (Привет, мир., Это, тест.)
-    assert len(set(starts)) >= 2  # distinct positions → real per-word timestamps
+    assert len(starts) == 2
+    assert len(set(starts)) == 2  # distinct positions → real timestamps

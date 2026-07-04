@@ -12,6 +12,14 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
     """Injects build timestamp into app.js for local dev."""
 
     def do_GET(self):
+        from posixpath import normpath
+        from urllib.parse import unquote
+        clean = normpath(unquote(self.path.split('?', 1)[0].split('#', 1)[0]))
+        parts = clean.split('/')
+        if any(p.startswith('.') for p in parts if p) or clean.endswith('.pem'):
+            self.send_error(404)
+            return
+
         if self.path == '/js/main.js':
             # Inject build time
             try:

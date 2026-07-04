@@ -1,0 +1,10 @@
+.git
+.private
+*.pem
+venv
+.venv
+.idea
+.pytest_cache
+__pycache__
+.chromium-profile-real
+.DS_Store
