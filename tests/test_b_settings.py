@@ -132,8 +132,11 @@ def test_edit_params_persisted(page):
 
 def test_api_key_save_encrypted(page):
     set_api_key(page, "sk-test-key-abc123")
+    # Value stays empty (mobile paste safety); saved state shows via placeholder
     val = page.evaluate("document.getElementById('apiKey').value")
-    assert val == "••••••••"
+    assert val == ""
+    ph = page.evaluate("document.getElementById('apiKey').placeholder")
+    assert "saved" in ph
     # Verify encrypted storage exists
     enc = page.evaluate("localStorage.getItem('elevenlabs_api_key_enc')")
     assert enc is not None
@@ -150,7 +153,9 @@ def test_api_key_load_after_reload(page):
         timeout=10000,
     )
     val = page.evaluate("document.getElementById('apiKey').value")
-    assert val == "••••••••"
+    assert val == ""
+    ph = page.evaluate("document.getElementById('apiKey').placeholder")
+    assert "saved" in ph
 
 
 # --- Reset params ---

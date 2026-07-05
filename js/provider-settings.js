@@ -79,7 +79,10 @@ export function createProviderSettingsController() {
         elements.keyHeaderInput.value = localStorage.getItem(getProviderStorageKey(providerId, STORAGE.keyHeaderSuffix)) || config.keyHeader;
 
         const apiKey = await loadApiKey(providerId);
-        elements.apiKeyInput.value = apiKey ? '••••••••' : '';
+        // Bullets live only in the placeholder, never in value — a value-masked
+        // field breaks paste on mobile (focus-clear + blur-restore race).
+        elements.apiKeyInput.value = '';
+        elements.apiKeyInput.placeholder = apiKey ? '•••••••• saved — paste to replace' : 'your-api-key...';
         elements.apiKeyInput.dataset.hasKey = apiKey ? 'true' : 'false';
         removeClearKeyBtn();
         if (apiKey) addClearKeyBtn();
@@ -221,6 +224,7 @@ export function createProviderSettingsController() {
         btn.addEventListener('click', async () => {
             await saveApiKey(elements.providerSelect.value, '');
             elements.apiKeyInput.value = '';
+            elements.apiKeyInput.placeholder = 'your-api-key...';
             elements.apiKeyInput.dataset.hasKey = 'false';
             removeClearKeyBtn();
             log('API key cleared', 'success');
@@ -239,31 +243,17 @@ export function createProviderSettingsController() {
             await loadProviderSettings();
         });
 
-        elements.apiKeyInput.addEventListener('focus', () => {
-            if (elements.apiKeyInput.dataset.hasKey === 'true') {
-                elements.apiKeyInput.value = '';
-                elements.apiKeyInput.placeholder = 'Paste new key (leave empty to keep current)';
-            }
-        });
-
-        elements.apiKeyInput.addEventListener('blur', () => {
-            elements.apiKeyInput.placeholder = '';
-            const value = elements.apiKeyInput.value.trim();
-            if (!value && elements.apiKeyInput.dataset.hasKey === 'true') {
-                elements.apiKeyInput.value = '••••••••';
-            }
-        });
-
         elements.apiKeyInput.addEventListener('change', async () => {
             const value = elements.apiKeyInput.value.trim();
-            if (!value || value === '••••••••') return;
+            if (!value) return;
             if (value.includes('•')) {
-                elements.apiKeyInput.value = '••••••••';
+                log('Key not saved — clear the field and paste again', 'error');
                 return;
             }
 
             await saveApiKey(elements.providerSelect.value, value);
-            elements.apiKeyInput.value = '••••••••';
+            elements.apiKeyInput.value = '';
+            elements.apiKeyInput.placeholder = '•••••••• saved — paste to replace';
             elements.apiKeyInput.dataset.hasKey = 'true';
             removeClearKeyBtn();
             addClearKeyBtn();
