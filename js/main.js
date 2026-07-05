@@ -332,7 +332,11 @@ function initTransportAvailability() {
     }
 
     if (!bluetoothAvailable && !usbMidiAvailable) {
-        warnings.push('This browser supports neither Web Bluetooth nor Web MIDI. Use Chrome or Edge on desktop/Android, or Bluefy on iOS.');
+        // Insecure origins (plain http on a non-localhost host) hide both APIs in
+        // every browser — say so instead of blaming browser support.
+        warnings.push(window.isSecureContext
+            ? 'This browser supports neither Web Bluetooth nor Web MIDI. Use Chrome or Edge on desktop/Android, or Bluefy on iOS.'
+            : 'This page is not served over HTTPS, so the browser hides Web Bluetooth and Web MIDI. Open it via https:// (or localhost).');
     } else if (!bluetoothAvailable) {
         warnings.push('Bluetooth unavailable; use USB MIDI in Chrome/Edge if your TP-7 is wired.');
     } else if (!usbMidiAvailable) {
