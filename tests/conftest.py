@@ -86,7 +86,7 @@ def _playwright(server):
 def browser_instance(_playwright):
     """Launch Chromium with self-signed cert flags."""
     browser = _playwright.chromium.launch(
-        headless=True,
+        headless=not bool(os.environ.get("TP7_HEADED")),
         args=[
             "--ignore-certificate-errors",
             "--allow-insecure-localhost",
@@ -270,7 +270,7 @@ def is_real_mode():
     return bool(os.environ.get("TP7_REAL"))
 
 
-REAL_PROFILE_DIR = str(ROOT / ".chromium-profile-real")
+REAL_PROFILE_DIR = str(ROOT / ".private" / ".chromium-profile-real")
 
 
 @pytest.fixture(scope="session")
