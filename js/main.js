@@ -142,11 +142,10 @@ function createTranscribeHandler(providerSettingsController) {
             }
         }
         const startTime = Date.now();
-        const dots = ['.', '..', '...'];
-        let tick = 0;
+        // Fixed label width: animated dots made the button reflow/jump on mobile
         const timer = setInterval(() => {
             const elapsed = Math.floor((Date.now() - startTime) / 1000);
-            elements.transcribeBtn.textContent = `Transcribing ${elapsed}s${dots[tick++ % 3]}`;
+            elements.transcribeBtn.textContent = `Transcribing ${elapsed}s…`;
         }, 500);
 
         await sleep(0);

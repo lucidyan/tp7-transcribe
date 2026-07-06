@@ -200,8 +200,13 @@ button.primary:active:not(:disabled) {
 .track-info .filename {
     font-family: var(--font-mono);
     color: var(--text);
-    font-size: 1rem;
-    word-break: break-all;
+    /* Shrinks with the viewport instead of wrapping into the buttons */
+    font-size: clamp(0.75rem, 2.8vw, 1rem);
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .audio-toggle {
