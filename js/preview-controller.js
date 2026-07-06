@@ -66,15 +66,37 @@ export function initPreviewController() {
                 previewAudio.play();
             }
         } else {
+            cancelPendingPause();
             if (previewAudio) {
-                previewAudio.pause();
+                previewAudio.pause();   // manual OFF — immediate silence is the intent
             }
             log('Preview OFF');
         }
         updateAudioToggles();
     }
 
+    // The preview always trails the device (BLE latency + drift), so an instant
+    // pause on device-stop chops the tail of the phrase. Let it play out to the
+    // device's stop position, then pause there.
+    let pendingPauseTimer = null;
+    const MAX_CATCHUP_MS = 2000;
+    function cancelPendingPause() {
+        if (pendingPauseTimer) { clearTimeout(pendingPauseTimer); pendingPauseTimer = null; }
+    }
+    function pauseAtPosition(targetSec) {
+        if (!previewAudio || previewAudio.paused) return;
+        cancelPendingPause();
+        const lag = targetSec - previewAudio.currentTime;
+        if (lag <= 0.05) { previewAudio.pause(); return; }
+        const ms = Math.min(MAX_CATCHUP_MS, (lag / (previewAudio.playbackRate || 1)) * 1000);
+        pendingPauseTimer = setTimeout(() => {
+            pendingPauseTimer = null;
+            if (previewAudio && !previewAudio.paused) previewAudio.pause();
+        }, ms);
+    }
+
     function syncPreviewPlay() {
+        cancelPendingPause();
         if ((state.previewEnabled || !state.characteristic) && ensurePreviewAudio()) {
             previewAudio.currentTime = state.tp7CurrentPosition;
             previewAudio.play();
@@ -82,9 +104,7 @@ export function initPreviewController() {
     }
 
     function syncPreviewPause() {
-        if (previewAudio && !previewAudio.paused) {
-            previewAudio.pause();
-        }
+        pauseAtPosition(state.tp7CurrentPosition);
     }
 
     function syncPreviewSeek(seconds) {
@@ -102,6 +122,7 @@ export function initPreviewController() {
         lastSnapAt = 0;
         lastRateEval = 0;
         smoothDrift = 0;
+        cancelPendingPause();
 
         if (previewAudio) {
             previewAudio.pause();
@@ -177,12 +198,13 @@ export function initPreviewController() {
                     const advancing = (seconds - lastDevSec) >= HOLD_RATIO * dWall;
                     if (advancing) {
                         stallCount = 0;
-                        if (heldByDevice && previewAudio.paused) {
-                            previewAudio.play();    // ring released → resume
+                        if (heldByDevice) {
+                            cancelPendingPause();   // released before the tail finished
+                            if (previewAudio.paused) previewAudio.play();
                             heldByDevice = false;
                         }
-                    } else if (++stallCount >= STALLS_TO_PAUSE && !previewAudio.paused) {
-                        previewAudio.pause();       // ring held / scrub stalled → pause in step
+                    } else if (++stallCount >= STALLS_TO_PAUSE && !heldByDevice) {
+                        pauseAtPosition(seconds);   // ring held → play out to the hold point
                         heldByDevice = true;
                     }
                     lastDevSec = seconds;
