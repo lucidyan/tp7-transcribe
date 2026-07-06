@@ -24,6 +24,21 @@ export function cancelTranscription() {
     currentAbort?.abort();
 }
 
+// Rebuild the TP-7 timeline markers from the same array that drives the text
+// spans, so updateWordHighlight's activeIndex addresses both by index.
+function renderTimelineMarkers(items, duration) {
+    if (!elements.tp7Words) return;
+    elements.tp7Words.innerHTML = '';
+    if (!duration || !items?.length) return;
+    items.forEach((item) => {
+        const marker = document.createElement('div');
+        marker.className = 'tp7-word';
+        marker.style.left = (item.start / duration * 100) + '%';
+        marker.style.width = Math.max(MIN_MARKER_WIDTH_PCT, ((item.end - item.start) / duration * 100)) + '%';
+        elements.tp7Words.appendChild(marker);
+    });
+}
+
 function showTranscriptionError(message) {
     elements.transcriptionEl.textContent = message;
     elements.transcriptionEl.style.color = 'var(--error-color, #e74c3c)';
@@ -229,17 +244,7 @@ export async function displayTranscription(result, samples) {
 
     // Render markers from the same array as state.words so updateWordHighlight's
     // activeIndex addresses both the text spans and the timeline markers.
-    const timelineItems = state.words;
-    if (elements.tp7Words && timelineItems.length > 0) {
-        elements.tp7Words.innerHTML = '';
-        timelineItems.forEach((item) => {
-            const marker = document.createElement('div');
-            marker.className = 'tp7-word';
-            marker.style.left = (item.start / duration * 100) + '%';
-            marker.style.width = Math.max(MIN_MARKER_WIDTH_PCT, ((item.end - item.start) / duration * 100)) + '%';
-            elements.tp7Words.appendChild(marker);
-        });
-    }
+    renderTimelineMarkers(state.words, duration);
 
     elements.resultSection.classList.remove('hidden');
 
@@ -400,9 +405,9 @@ export function displaySavedTranscription(data) {
     state.transcriptionText = data.text || '';
     state.words = data.words || [];
 
-    // Saved view has no transferred audio — stale timeline markers from the
-    // previous file would be highlighted by index otherwise.
-    if (elements.tp7Words) elements.tp7Words.innerHTML = '';
+    // Rebuild markers from the saved words (they carry start/end), so the
+    // timeline matches THIS file instead of keeping the previous file's markers.
+    renderTimelineMarkers(state.words, data.duration || state.tp7FileDuration);
 
     elements.transcriptionEl.innerHTML = '';
     if (state.words.length > 0) {

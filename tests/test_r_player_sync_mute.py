@@ -138,8 +138,11 @@ def test_ring_hold_pauses_and_resumes_preview(ready_page):
     ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # baseline
     assert ready_page.evaluate("window.__audioMock.currentInstance.paused") is False
 
+    # Hold detection needs two time-spaced stalled samples (anti-flap for bursty BLE)
     ready_page.wait_for_timeout(500)
     ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # held: same position
+    ready_page.wait_for_timeout(500)
+    ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # still held
     assert ready_page.evaluate("window.__audioMock.currentInstance.paused") is True
 
     ready_page.wait_for_timeout(500)
@@ -171,7 +174,9 @@ def test_ring_hold_pauses_when_muted(ready_page):
 
     ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # baseline
     ready_page.wait_for_timeout(500)
-    ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # held
+    ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # held (stall 1)
+    ready_page.wait_for_timeout(500)
+    ready_page.evaluate("window.__bleMock.sendPositionEvent(5000)")  # held (stall 2)
     assert ready_page.evaluate("window.__audioMock.currentInstance.paused") is True
 
 

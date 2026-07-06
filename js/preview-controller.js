@@ -98,6 +98,7 @@ export function initPreviewController() {
         lastActiveWordIndex = -1;
         lastDevSec = null;
         heldByDevice = false;
+        stallCount = 0;
 
         if (previewAudio) {
             previewAudio.pause();
@@ -117,27 +118,54 @@ export function initPreviewController() {
     //   - position advancing again → resume.
     // This runs whether or not the device is muted, so the ring always steers the
     // browser preview.
-    const FOLLOW_DRIFT_SEC = 0.5;   // snap if preview & device diverge more than this
+    // iOS note: hard-seeking an <audio> gaps the sound for hundreds of ms, and BLE
+    // position packets arrive in bursts there — the original 0.5s snap + per-packet
+    // hold detection made playback stutter on every word. So: small drift converges
+    // smoothly via playbackRate, hard seek only on real divergence (ring scrub), and
+    // hold detection only looks at time-spaced samples with two-stall confirmation.
+    const HARD_SNAP_SEC = 1.5;      // hard seek only beyond this (deliberate ring scrub/seek)
+    const NUDGE_DRIFT_SEC = 0.2;    // below this, leave the rate alone
+    const RATE_NUDGE = 0.05;        // ±5% playbackRate to converge drift inaudibly
     const HOLD_RATIO = 0.4;         // device must advance ≥40% of real time to count as "playing"
+    const MIN_EVAL_DT = 0.35;       // ignore bursty/duplicate packets for hold detection
+    const STALLS_TO_PAUSE = 2;      // consecutive stalled samples before pausing
+    let stallCount = 0;
     function syncPosition(seconds) {
         if (previewAudio) {
             const now = Date.now();
-            if (Math.abs(previewAudio.currentTime - seconds) > FOLLOW_DRIFT_SEC) {
+            const drift = previewAudio.currentTime - seconds;
+            if (Math.abs(drift) > HARD_SNAP_SEC) {
                 previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
+                previewAudio.playbackRate = 1;
+            } else if (!previewAudio.paused) {
+                previewAudio.playbackRate =
+                    drift > NUDGE_DRIFT_SEC ? 1 - RATE_NUDGE :
+                    drift < -NUDGE_DRIFT_SEC ? 1 + RATE_NUDGE : 1;
             }
-            if (lastDevSec !== null && state.tp7Playing) {
+            if (lastDevSec === null) {
+                lastDevSec = seconds;
+                lastDevWall = now;
+            } else if (state.tp7Playing) {
                 const dWall = (now - lastDevWall) / 1000;
-                const advancing = dWall > 0 && (seconds - lastDevSec) >= HOLD_RATIO * dWall;
-                if (!advancing && !previewAudio.paused) {
-                    previewAudio.pause();       // ring held / scrub stalled → pause in step
-                    heldByDevice = true;
-                } else if (advancing && heldByDevice && previewAudio.paused) {
-                    previewAudio.play();        // ring released → resume
-                    heldByDevice = false;
+                if (dWall >= MIN_EVAL_DT) {
+                    const advancing = (seconds - lastDevSec) >= HOLD_RATIO * dWall;
+                    if (advancing) {
+                        stallCount = 0;
+                        if (heldByDevice && previewAudio.paused) {
+                            previewAudio.play();    // ring released → resume
+                            heldByDevice = false;
+                        }
+                    } else if (++stallCount >= STALLS_TO_PAUSE && !previewAudio.paused) {
+                        previewAudio.pause();       // ring held / scrub stalled → pause in step
+                        heldByDevice = true;
+                    }
+                    lastDevSec = seconds;
+                    lastDevWall = now;
                 }
+            } else {
+                lastDevSec = seconds;
+                lastDevWall = now;
             }
-            lastDevSec = seconds;
-            lastDevWall = now;
         }
         updateWordHighlight(seconds);
     }
