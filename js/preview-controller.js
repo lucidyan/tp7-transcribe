@@ -100,6 +100,8 @@ export function initPreviewController() {
         heldByDevice = false;
         stallCount = 0;
         lastSnapAt = 0;
+        lastRateEval = 0;
+        smoothDrift = 0;
 
         if (previewAudio) {
             previewAudio.pause();
@@ -126,14 +128,19 @@ export function initPreviewController() {
     // hold detection only looks at time-spaced samples with two-stall confirmation.
     const HARD_SNAP_SEC = 0.75;     // hard seek beyond this (deliberate ring scrub/seek)
     const SNAP_COOLDOWN_MS = 3000;  // while playing, at most one seek per 3s (seeks gap iOS audio)
-    const NUDGE_DRIFT_SEC = 0.15;   // below this, leave the rate alone
+    const NUDGE_DRIFT_SEC = 0.3;    // below this (smoothed), leave the rate alone
     const RATE_GAIN = 0.3;          // proportional gain: rate correction per second of drift
     const MAX_RATE_NUDGE = 0.15;    // rate correction scales with drift, capped at ±15%
+    const RATE_EVAL_MS = 1000;      // re-evaluate playbackRate at most once a second —
+                                    // every assignment restarts iOS time-stretch (audible)
+    const DRIFT_EMA = 0.4;          // BLE positions are jittery; smooth before acting
     const HOLD_RATIO = 0.4;         // device must advance ≥40% of real time to count as "playing"
     const MIN_EVAL_DT = 0.35;       // ignore bursty/duplicate packets for hold detection
     const STALLS_TO_PAUSE = 2;      // consecutive stalled samples before pausing
     let stallCount = 0;
     let lastSnapAt = 0;
+    let lastRateEval = 0;
+    let smoothDrift = 0;
     function syncPosition(seconds) {
         if (previewAudio) {
             const now = Date.now();
@@ -143,12 +150,23 @@ export function initPreviewController() {
                 previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
                 previewAudio.playbackRate = 1;
                 lastSnapAt = now;
+                smoothDrift = 0;
             } else if (!previewAudio.paused) {
-                // Proportional convergence: ~1s of drift is gone in a few seconds,
-                // without the audible gap a hard seek causes on iOS.
-                const nudge = Math.min(MAX_RATE_NUDGE, Math.abs(drift) * RATE_GAIN);
-                previewAudio.playbackRate = Math.abs(drift) < NUDGE_DRIFT_SEC ? 1
-                    : (drift > 0 ? 1 - nudge : 1 + nudge);
+                // Proportional convergence on a SMOOTHED drift, re-evaluated at most
+                // once a second: ~1s of drift is gone in a few seconds without the
+                // audible gap of a seek or the warble of per-packet rate thrash.
+                smoothDrift = smoothDrift * (1 - DRIFT_EMA) + drift * DRIFT_EMA;
+                if (now - lastRateEval >= RATE_EVAL_MS) {
+                    lastRateEval = now;
+                    let target = 1;
+                    if (Math.abs(smoothDrift) >= NUDGE_DRIFT_SEC) {
+                        const nudge = Math.min(MAX_RATE_NUDGE, Math.abs(smoothDrift) * RATE_GAIN);
+                        target = smoothDrift > 0 ? 1 - nudge : 1 + nudge;
+                    }
+                    if (Math.abs(previewAudio.playbackRate - target) >= 0.01) {
+                        previewAudio.playbackRate = target;
+                    }
+                }
             }
             if (lastDevSec === null) {
                 lastDevSec = seconds;
