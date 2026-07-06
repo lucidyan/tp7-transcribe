@@ -17,6 +17,13 @@ export function setWordSeekCallback(fn) {
     onWordSeek = fn;
 }
 
+let currentAbort = null;
+
+/** Abort the in-flight transcription request, if any. */
+export function cancelTranscription() {
+    currentAbort?.abort();
+}
+
 function showTranscriptionError(message) {
     elements.transcriptionEl.textContent = message;
     elements.transcriptionEl.style.color = 'var(--error-color, #e74c3c)';
@@ -111,20 +118,26 @@ export async function transcribe(wavBlob, providers) {
     }
 
     try {
+        currentAbort = new AbortController();
+        const t0 = Date.now();
+        log(`Uploading audio (${(wavBlob.size / 1048576).toFixed(1)} MB) to ${endpointUrl.host}…`);
         const response = await fetch(endpoint, {
             method: 'POST',
             headers,
             body: formData,
-            redirect: 'error'
+            redirect: 'error',
+            signal: currentAbort.signal
         });
+        const took = Math.round((Date.now() - t0) / 1000);
 
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
-            log(`HTTP ${response.status}: ${errText}`, 'error');
+            log(`Server rejected after ${took}s — HTTP ${response.status}: ${errText.slice(0, 200)}`, 'error');
             showTranscriptionError(`Transcription failed: HTTP ${response.status}`);
             return null;
         }
 
+        log(`Server accepted, done in ${took}s (HTTP ${response.status}) — parsing result…`, 'success');
         const result = await response.json();
         // whisper.cpp nests word timestamps inside each segment; OpenAI/ElevenLabs
         // return them flat. Surface nested words as a top-level `words` array so the
@@ -144,6 +157,11 @@ export async function transcribe(wavBlob, providers) {
         return result;
 
     } catch (err) {
+        if (err.name === 'AbortError') {
+            log('Transcription cancelled', 'error');
+            showTranscriptionError('Transcription cancelled');
+            return null;
+        }
         log(`${err.name}: ${err.message}`, 'error');
         if (err.message === 'Failed to fetch' || err.message === 'Load failed') {
             log('Network error - check internet/VPN', 'error');

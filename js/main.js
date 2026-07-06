@@ -8,7 +8,7 @@ import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
 import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback } from './ble.js';
 import { connectUsb } from './usb-midi.js';
-import { transcribe, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
+import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer } from './transfer.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
@@ -79,6 +79,9 @@ function bindStaticEvents(providerSettingsController) {
         }
     });
 
+    const cancelTranscribeBtn = document.getElementById('cancel-transcribe-btn');
+    if (cancelTranscribeBtn) cancelTranscribeBtn.addEventListener('click', cancelTranscription);
+
     // Import conflict modal buttons
     const importCancelBtn = document.getElementById('importCancel');
     if (importCancelBtn) {
@@ -147,6 +150,8 @@ function createTranscribeHandler(providerSettingsController) {
             const elapsed = Math.floor((Date.now() - startTime) / 1000);
             elements.transcribeBtn.textContent = `Transcribing ${elapsed}s…`;
         }, 500);
+        const cancelBtn = document.getElementById('cancel-transcribe-btn');
+        if (cancelBtn) cancelBtn.classList.remove('hidden');
 
         await sleep(0);
 
@@ -161,6 +166,7 @@ function createTranscribeHandler(providerSettingsController) {
             log(`Error: ${error.message}`, 'error');
         } finally {
             clearInterval(timer);
+            if (cancelBtn) cancelBtn.classList.add('hidden');
             elements.transcribeBtn.disabled = false;
             elements.transcribeBtn.textContent = 'Transcribe';
         }

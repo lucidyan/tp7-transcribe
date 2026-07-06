@@ -243,6 +243,35 @@ export function createProviderSettingsController() {
             await loadProviderSettings();
         });
 
+        const testBtn = document.getElementById('testProviderBtn');
+        if (testBtn) testBtn.addEventListener('click', async () => {
+            const endpoint = elements.endpointInput.value.trim();
+            let host;
+            try { host = new URL(endpoint).host; } catch { log('Invalid endpoint URL', 'error'); return; }
+            const apiKey = await loadApiKey(elements.providerSelect.value);
+            const keyHeader = elements.keyHeaderInput.value.trim() || 'Authorization';
+            const headers = {};
+            if (apiKey) {
+                headers[keyHeader] = keyHeader === 'Authorization'
+                    ? (apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`)
+                    : apiKey;
+            }
+            log(`Testing ${host}…`);
+            try {
+                const res = await fetch(endpoint, { method: 'GET', headers });
+                if (res.status === 403) {
+                    log('Endpoint reachable, but the API key was REJECTED (403) — re-save the key', 'error');
+                } else if (res.status === 502 || res.status === 504) {
+                    log(`Proxy is up, backend is DOWN (HTTP ${res.status}) — whisper not running or machine asleep`, 'error');
+                } else {
+                    // Any HTTP answer (even 404/405) proves the endpoint is alive
+                    log(`Endpoint reachable (HTTP ${res.status})${apiKey ? ', key accepted' : ''}`, 'success');
+                }
+            } catch (err) {
+                log(`Endpoint UNREACHABLE: ${err.message} — network, DNS or HTTPS problem`, 'error');
+            }
+        });
+
         elements.apiKeyInput.addEventListener('change', async () => {
             const value = elements.apiKeyInput.value.trim();
             if (!value) return;
