@@ -639,9 +639,18 @@ button.primary:active:not(:disabled) {
     display: flex;
     gap: 12px;
     align-items: flex-end;
+    flex-wrap: wrap;
 }
 
-.inline-row > div { flex: 1; }
+.inline-row > div { flex: 1; min-width: 0; }
+
+/* Button group: natural width, wraps its buttons instead of overflowing */
+.inline-row > div:last-child {
+    flex: 0 1 auto;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
 
 .provider-info {
     background: var(--bg);

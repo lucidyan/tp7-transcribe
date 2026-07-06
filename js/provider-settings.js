@@ -258,14 +258,21 @@ export function createProviderSettingsController() {
             }
             log(`Testing ${host}…`);
             try {
-                const res = await fetch(endpoint, { method: 'GET', headers });
-                if (res.status === 403) {
-                    log('Endpoint reachable, but the API key was REJECTED (403) — re-save the key', 'error');
+                // Empty POST probe: a live inference endpoint answers 400 ("no file"),
+                // so we can tell a wrong URL (404) from a healthy one.
+                const res = await fetch(endpoint, { method: 'POST', headers, body: new FormData() });
+                if (res.ok || res.status === 400 || res.status === 422) {
+                    log(`Backend ONLINE${apiKey ? ', key accepted' : ''} — ready for audio`, 'success');
+                } else if (res.status === 401 || res.status === 403) {
+                    log(`Backend online, but the API key was REJECTED (${res.status}) — re-save the key`, 'error');
+                } else if (res.status === 404) {
+                    log('Server reached, but this path does not exist — check the endpoint URL', 'error');
+                } else if (res.status === 405) {
+                    log('Server reached, but this path does not accept uploads — check the endpoint URL', 'error');
                 } else if (res.status === 502 || res.status === 504) {
                     log(`Proxy is up, backend is DOWN (HTTP ${res.status}) — whisper not running or machine asleep`, 'error');
                 } else {
-                    // Any HTTP answer (even 404/405) proves the endpoint is alive
-                    log(`Endpoint reachable (HTTP ${res.status})${apiKey ? ', key accepted' : ''}`, 'success');
+                    log(`Unexpected answer: HTTP ${res.status}`, 'error');
                 }
             } catch (err) {
                 log(`Endpoint UNREACHABLE: ${err.message} — network, DNS or HTTPS problem`, 'error');
