@@ -10,6 +10,15 @@ function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Serialize read-modify-write cycles so concurrent saves (e.g. batch mode +
+// import) don't clobber each other. Cross-TAB races are out of scope.
+let storageLock = Promise.resolve();
+function withStorageLock(fn) {
+    const run = storageLock.then(fn, fn);
+    storageLock = run.catch(() => {});
+    return run;
+}
+
 export async function loadTranscriptions() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
@@ -29,18 +38,22 @@ export async function loadTranscriptions() {
     }
 }
 
-export async function saveTranscription(filename, data) {
-    const all = await loadTranscriptions();
-    all[filename] = data;
-    const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
-    localStorage.setItem(STORAGE_KEY, encrypted);
+export function saveTranscription(filename, data) {
+    return withStorageLock(async () => {
+        const all = await loadTranscriptions();
+        all[filename] = data;
+        const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
+        localStorage.setItem(STORAGE_KEY, encrypted);
+    });
 }
 
-export async function deleteTranscription(filename) {
-    const all = await loadTranscriptions();
-    delete all[filename];
-    const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
-    localStorage.setItem(STORAGE_KEY, encrypted);
+export function deleteTranscription(filename) {
+    return withStorageLock(async () => {
+        const all = await loadTranscriptions();
+        delete all[filename];
+        const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
+        localStorage.setItem(STORAGE_KEY, encrypted);
+    });
 }
 
 // In-memory tracking of seen files (for batch discovery, not persisted)
@@ -71,38 +84,47 @@ export async function exportTranscriptions() {
  * @param {Map<string, 'keep'|'replace'>} decisions - Per-file conflict resolution decisions
  * @returns {Promise<{added: number, replaced: number, skipped: number, total: number}>}
  */
-export async function importTranscriptions(imported, decisions) {
-    if (!isPlainObject(imported)) {
-        throw new Error('Import file must contain an object');
-    }
-    const all = await loadTranscriptions();
-    const keys = Object.keys(imported);
-    let added = 0, replaced = 0, skipped = 0, invalid = 0;
+function isValidWordArray(words) {
+    return Array.isArray(words) && words.every(w =>
+        isPlainObject(w) && Number.isFinite(w.start) && Number.isFinite(w.end));
+}
 
-    for (const key of keys) {
-        const entry = imported[key];
-        if (!isPlainObject(entry) || typeof entry.text !== 'string') {
-            invalid++;
-            continue;
+export function importTranscriptions(imported, decisions) {
+    return withStorageLock(async () => {
+        if (!isPlainObject(imported)) {
+            throw new Error('Import file must contain an object');
         }
-        if (!all[key]) {
-            all[key] = entry;
-            added++;
-        } else {
-            const decision = decisions.get(key);
-            if (decision === 'replace') {
+        const all = await loadTranscriptions();
+        const keys = Object.keys(imported);
+        let added = 0, replaced = 0, skipped = 0, invalid = 0;
+
+        for (const key of keys) {
+            const entry = imported[key];
+            if (!isPlainObject(entry) || typeof entry.text !== 'string'
+                || (entry.words != null && !isValidWordArray(entry.words))
+                || (entry.timelineWords != null && !isValidWordArray(entry.timelineWords))) {
+                invalid++;
+                continue;
+            }
+            if (!all[key]) {
                 all[key] = entry;
-                replaced++;
+                added++;
             } else {
-                skipped++;
+                const decision = decisions.get(key);
+                if (decision === 'replace') {
+                    all[key] = entry;
+                    replaced++;
+                } else {
+                    skipped++;
+                }
             }
         }
-    }
 
-    const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
-    localStorage.setItem(STORAGE_KEY, encrypted);
-    if (invalid > 0) {
-        console.warn(`Import: skipped ${invalid} invalid entries`);
-    }
-    return { added, replaced, skipped, invalid, total: keys.length };
+        const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
+        localStorage.setItem(STORAGE_KEY, encrypted);
+        if (invalid > 0) {
+            console.warn(`Import: skipped ${invalid} invalid entries`);
+        }
+        return { added, replaced, skipped, invalid, total: keys.length };
+    });
 }

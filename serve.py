@@ -14,7 +14,9 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         from posixpath import normpath
         from urllib.parse import unquote
-        clean = normpath(unquote(self.path.split('?', 1)[0].split('#', 1)[0]))
+        # Lowercase: macOS filesystem is case-insensitive, so /key.PeM would
+        # otherwise bypass the deny check and serve the private key.
+        clean = normpath(unquote(self.path.split('?', 1)[0].split('#', 1)[0])).lower()
         parts = clean.split('/')
         if any(p.startswith('.') for p in parts if p) or clean.endswith('.pem'):
             self.send_error(404)

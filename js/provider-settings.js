@@ -9,6 +9,7 @@ import {
     loadApiKey,
     saveApiKey
 } from './providers.js';
+import { parseAllowedEndpoint } from './transcribe.js';
 
 const STORAGE = {
     selectedProvider: 'provider',
@@ -246,8 +247,10 @@ export function createProviderSettingsController() {
         const testBtn = document.getElementById('testProviderBtn');
         if (testBtn) testBtn.addEventListener('click', async () => {
             const endpoint = elements.endpointInput.value.trim();
-            let host;
-            try { host = new URL(endpoint).host; } catch { log('Invalid endpoint URL', 'error'); return; }
+            // Same HTTPS/localhost policy as the real send in transcribe()
+            const endpointUrl = parseAllowedEndpoint(endpoint);
+            if (!endpointUrl) return;
+            const host = endpointUrl.host;
             const apiKey = await loadApiKey(elements.providerSelect.value);
             const keyHeader = elements.keyHeaderInput.value.trim() || 'Authorization';
             const headers = {};
@@ -259,8 +262,9 @@ export function createProviderSettingsController() {
             log(`Testing ${host}…`);
             try {
                 // Empty POST probe: a live inference endpoint answers 400 ("no file"),
-                // so we can tell a wrong URL (404) from a healthy one.
-                const res = await fetch(endpoint, { method: 'POST', headers, body: new FormData() });
+                // so we can tell a wrong URL (404) from a healthy one. redirect:'error'
+                // matches transcribe() — a redirected 200 must not read as "key accepted".
+                const res = await fetch(endpoint, { method: 'POST', headers, body: new FormData(), redirect: 'error' });
                 if (res.ok || res.status === 400 || res.status === 422) {
                     log(`Backend ONLINE${apiKey ? ', key accepted' : ''} — ready for audio`, 'success');
                 } else if (res.status === 401 || res.status === 403) {

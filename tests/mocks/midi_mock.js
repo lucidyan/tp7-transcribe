@@ -122,6 +122,11 @@
       const offset = uint32ToLE((i + 1) * 400); // sequential offsets
       sendAudioData([...offset, ...predictorBE, ...stepIndex, ...new Array(200).fill(0x11)]);
     }
+
+    // Real device signals end-of-transfer with AUDIO_COMPLETE after the last
+    // audio packet. Not sent for customTransferData: those tests exercise the
+    // stall-detection path and control exactly what arrives.
+    sendMidiMessage(buildPackedCommandSysex([CMD.AUDIO_COMPLETE]));
   }
 
   const input = {

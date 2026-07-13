@@ -12,7 +12,7 @@ import { INDEX_TABLE, STEP_TABLE, PKT } from './constants.js';
 /**
  * Decode ADPCM packets to PCM samples
  * @param {Packet[]} packets - Array of received data packets
- * @returns {number[]} Normalized PCM samples (16-bit signed)
+ * @returns {Int16Array} Normalized PCM samples (16-bit signed)
  */
 const OFFSET_HEADER_SIZE = 4;  // each logical AUDIO_DATA message starts with a 4-byte LE sample offset
 const ADPCM_HEADER_SIZE = 3;   // block header: predictor int16 (big-endian) + step index byte
@@ -21,6 +21,7 @@ const INT16_MIN = -32768;
 const INT16_MAX = 32767;
 const UINT16_SIGNED_THRESHOLD = 32768;
 const TARGET_RMS = 2000;
+const INITIAL_SAMPLE_CAPACITY = 65536;  // 4s at 16kHz; grows by doubling
 
 /**
  * Decode one self-contained DVI/IMA ADPCM block, appending samples to `out`.
@@ -31,9 +32,11 @@ const TARGET_RMS = 2000;
  * byte, HIGH nibble first.
  * @param {Uint8Array|number[]} buf
  * @param {number} start - index of the block's predictor byte
- * @param {number[]} out - decoded samples are appended here
+ * @param {Int16Array|number[]} out - decoded samples are written here starting at outPos
+ * @param {number} [outPos=0] - index in `out` to write the first sample
+ * @returns {number} Index one past the last sample written (2 per data byte)
  */
-export function decodeAdpcmBlock(buf, start, out) {
+export function decodeAdpcmBlock(buf, start, out, outPos = 0) {
     let predictor = (buf[start] << 8) | buf[start + 1];   // big-endian, as the device encodes it
     if (predictor >= UINT16_SIGNED_THRESHOLD) predictor -= 2 * UINT16_SIGNED_THRESHOLD;
     let stepIndex = Math.min(MAX_STEP_INDEX, Math.max(0, buf[start + 2]));
@@ -51,19 +54,30 @@ export function decodeAdpcmBlock(buf, start, out) {
             if (nibble & 1) diff += step >> 2;
             predictor = Math.max(INT16_MIN, Math.min(INT16_MAX, predictor + (nibble & 8 ? -diff : diff)));
             step = STEP_TABLE[stepIndex];
-            out.push(predictor);
+            out[outPos++] = predictor;
         }
     }
+    return outPos;
 }
 
-/** Remove DC offset, then scale to TARGET_RMS. */
+/** Remove DC offset, then scale to TARGET_RMS. Returns a new Int16Array. */
 function normalizeSamples(samples) {
     if (samples.length === 0) return samples;
-    const mean = samples.reduce((sum, s) => sum + s, 0) / samples.length;
-    const centered = samples.map(s => s - mean);
-    const rms = Math.sqrt(centered.reduce((sum, s) => sum + s * s, 0) / centered.length) || 1;
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i];
+    const mean = sum / samples.length;
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) {
+        const c = samples[i] - mean;
+        sumSq += c * c;
+    }
+    const rms = Math.sqrt(sumSq / samples.length) || 1;
     const scale = TARGET_RMS / rms;
-    return centered.map(s => Math.max(INT16_MIN, Math.min(INT16_MAX, Math.round(s * scale))));
+    const out = new Int16Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+        out[i] = Math.max(INT16_MIN, Math.min(INT16_MAX, Math.round((samples[i] - mean) * scale)));
+    }
+    return out;
 }
 
 /**
@@ -75,15 +89,34 @@ function normalizeSamples(samples) {
  * device's native per-block decode. The transports differ only in framing:
  *   - USB MIDI: each message arrives as one AUDIO_DATA SysEx → an 'audio_block' packet.
  *   - BLE: a message is split across one DATA_FIRST (start) + N DATA_CONT (continue) packets.
+ * Each message's 4-byte offset states which sample its block starts at; a mismatch
+ * with the accumulated sample count means a block was lost in transit, and we throw
+ * rather than silently shift all later audio (and word timestamps) earlier.
  * @param {{type: string|number, payload: Uint8Array}[]} packets
- * @returns {number[]} Normalized PCM samples (16-bit signed)
+ * @returns {Int16Array} Normalized PCM samples (16-bit signed)
+ * @throws {Error} If a block's sample offset reveals a gap in the stream
  */
 export function decodeADPCM(packets) {
-    const samples = [];
+    let samples = new Int16Array(INITIAL_SAMPLE_CAPACITY);
+    let count = 0;
+    let expectedOffset = null;
     let current = null;
     const flush = () => {
         if (current && current.length >= OFFSET_HEADER_SIZE + ADPCM_HEADER_SIZE) {
-            decodeAdpcmBlock(current, OFFSET_HEADER_SIZE, samples);
+            // 4-byte LE sample offset: where this block's samples belong in the stream.
+            const offset = (current[0] | (current[1] << 8) | (current[2] << 16) | (current[3] << 24)) >>> 0;
+            if (expectedOffset === null) expectedOffset = offset;  // anchor on the first block
+            if (offset !== expectedOffset) {
+                throw new Error(`Audio stream gap: block claims sample offset ${offset}, expected ${expectedOffset} — a transfer packet was lost`);
+            }
+            const blockSamples = (current.length - OFFSET_HEADER_SIZE - ADPCM_HEADER_SIZE) * 2;
+            if (count + blockSamples > samples.length) {
+                const grown = new Int16Array(Math.max(samples.length * 2, count + blockSamples));
+                grown.set(samples);
+                samples = grown;
+            }
+            count = decodeAdpcmBlock(current, OFFSET_HEADER_SIZE, samples, count);
+            expectedOffset += blockSamples;
         }
         current = null;
     };
@@ -101,12 +134,12 @@ export function decodeADPCM(packets) {
     }
     flush();
 
-    return normalizeSamples(samples);
+    return normalizeSamples(samples.subarray(0, count));
 }
 
 /**
  * Create WAV blob from PCM samples
- * @param {number[]} samples - PCM samples (16-bit signed)
+ * @param {Int16Array|number[]} samples - PCM samples (16-bit signed)
  * @param {number} [sampleRate=16000] - Sample rate in Hz
  * @returns {Blob} WAV audio blob
  */

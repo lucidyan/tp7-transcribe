@@ -27,6 +27,7 @@
  *   pathBytes: number[]|null,
  *   currentFilename: string|null,
  *   words: Word[],
+ *   timelineWords: Word[],
  *   transcriptionText: string,
  *   lastWavBlob: Blob|null,
  *   tp7Playing: boolean,
@@ -58,7 +59,8 @@ export const state = {
     currentFilename: null,
 
     // Transcription
-    words: [],
+    words: [],              // drives text spans (segments preferred)
+    timelineWords: [],      // drives timeline markers (word-level when available)
     transcriptionText: '',
     lastWavBlob: null,
 

@@ -359,6 +359,11 @@
       const contPacket = [PKT.DATA_CONT, ...contData];
       sendNotification(contPacket);
     }
+
+    // Real device signals end-of-transfer with AUDIO_COMPLETE after the last
+    // audio packet. Not sent for customTransferData: those tests exercise the
+    // stall-detection path and control exactly what arrives.
+    sendNotification(Array.from(frameMidi(buildCmd(CMD.AUDIO_COMPLETE, nextRid()))));
   }
 
   // --- Mock GATT chain ---

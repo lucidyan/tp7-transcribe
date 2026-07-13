@@ -249,10 +249,15 @@ export function fileTransferPath(pathBytes) {
  * @param {string} folder - Folder name (e.g. "recordings", "library")
  * @param {string} filename - File name (e.g. "2026-02-05_174950_000.wav")
  * @returns {number[]} Null-terminated folder + filename bytes
+ * @throws {Error} If the name encodes to bytes >= 0x80 (illegal inside SysEx)
  */
 export function loadFileArgs(folder, filename) {
     const enc = new TextEncoder();
-    return [...enc.encode(folder), 0x00, ...enc.encode(filename), 0x00];
+    const args = [...enc.encode(folder), 0x00, ...enc.encode(filename), 0x00];
+    if (args.some(b => b & MIDI.HIGH_BIT)) {
+        throw new Error(`File name "${folder}/${filename}" is not 7-bit ASCII and cannot be sent over MIDI SysEx`);
+    }
+    return args;
 }
 
 /**

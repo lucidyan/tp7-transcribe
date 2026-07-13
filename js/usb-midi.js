@@ -89,8 +89,6 @@ export async function connectUsb() {
             }
         };
 
-        applyConnectedUI(output.name || 'TP-7', 'USB MIDI');
-
         // Same handshake as the BLE path: greeting ping, then start the session.
         log('Sending greeting...');
         await sendSysex(greeting(nextRid()), 'GREETING');
@@ -98,6 +96,10 @@ export async function connectUsb() {
 
         log('Starting session...');
         await sendSysex(cmd(CMD.START_SESSION, nextRid()), 'START_SESSION');
+
+        // Handshake succeeded — only now show the connected UI
+        applyConnectedUI(output.name || 'TP-7', 'USB MIDI');
+
         await sleep(DELAY_SESSION_INIT_MS);
 
         if (!state.pathBytes) {

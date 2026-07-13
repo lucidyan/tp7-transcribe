@@ -2,9 +2,9 @@
 // ==============================================
 
 import { loadTranscriptions, getSeenFiles } from './storage.js';
-import { tp7LoadFile } from './ble.js';
+import { tp7LoadFile, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
 import { runTransfer } from './transfer.js';
-import { transcribe, displayTranscription } from './transcribe.js';
+import { transcribe, displayTranscription, cancelTranscription } from './transcribe.js';
 import { elements, log, sleep } from './ui.js';
 import { state } from './state.js';
 
@@ -61,6 +61,9 @@ export async function startBatchTranscribe(providers) {
     let failed = 0;
     let consecutiveFailures = 0;
 
+    // Keep the TP-7 session alive across the batch's long API calls
+    startSessionKeepalive();
+
     for (let i = 0; i < untranscribed.length; i++) {
         if (batchAborted) break;
 
@@ -112,10 +115,13 @@ export async function startBatchTranscribe(providers) {
                 continue;
             }
 
-            // Transcribe
+            // Transcribe — snapshot samples BEFORE awaiting: a TRACK_EVENT during
+            // the request can reset state.transferredSamples/currentFilename.
+            const samples = state.transferredSamples;
             const result = await transcribe(state.lastWavBlob, providers);
+            if (batchAborted) break; // stopped mid-request: drop the result
             if (result) {
-                await displayTranscription(result, state.transferredSamples);
+                await displayTranscription(result, samples, filename);
                 succeeded++;
                 consecutiveFailures = 0;
             } else {
@@ -138,6 +144,7 @@ export async function startBatchTranscribe(providers) {
         }
     }
 
+    stopSessionKeepalive();
     batchRunning = false;
     restoreButtons();
 
@@ -164,6 +171,8 @@ function restoreButtons() {
  */
 export function stopBatchTranscribe() {
     batchAborted = true;
+    // Abort the in-flight request too — but only while the batch owns it
+    if (batchRunning) cancelTranscription();
 }
 
 /**

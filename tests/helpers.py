@@ -93,13 +93,14 @@ def trigger_transcription(page):
 
 
 def wait_for_transcribe_complete(page, timeout=15000):
-    """Wait for transcription to finish (button disabled → re-enabled with 'Transcribe')."""
-    # First wait for the handler to start (button becomes disabled)
-    page.wait_for_function(
-        "() => document.getElementById('transcribe-btn')?.disabled === true",
-        timeout=timeout,
-    )
-    # Then wait for completion (button text returns to 'Transcribe' and re-enabled)
+    """Wait for transcription to finish (button re-enabled with idle 'Transcribe' text).
+
+    Single wait, no start-phase: the click handler disables the button
+    synchronously during event dispatch, so after page.click() returns the
+    button is disabled iff transcription is still in flight. Waiting first for
+    disabled===true raced fast mocks — the brief disabled window could close
+    before the predicate ever evaluated, timing out the old two-phase wait.
+    """
     page.wait_for_function(
         "() => { const b = document.getElementById('transcribe-btn'); return !b.disabled && b.textContent === 'Transcribe'; }",
         timeout=timeout,

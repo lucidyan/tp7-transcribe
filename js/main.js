@@ -6,7 +6,7 @@
 
 import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback } from './ble.js';
+import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
 import { connectUsb } from './usb-midi.js';
 import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer } from './transfer.js';
@@ -134,6 +134,12 @@ function createTranscribeHandler(providerSettingsController) {
             return;
         }
 
+        // Snapshot the transferred track now — the awaits below yield to track
+        // changes, which null/replace these fields before display time.
+        const samplesSnapshot = state.transferredSamples;
+        const filenameSnapshot = state.transferredFilename;
+        const wavBlobSnapshot = state.lastWavBlob;
+
         elements.transcribeBtn.disabled = true;
 
         // Retranscribe warning
@@ -157,14 +163,17 @@ function createTranscribeHandler(providerSettingsController) {
 
         try {
             const providers = providerSettingsController.getProviders();
-            const result = await transcribe(state.lastWavBlob, providers);
+            // Keep the TP-7 session alive while the (long) API call runs
+            startSessionKeepalive();
+            const result = await transcribe(wavBlobSnapshot, providers);
             if (result) {
-                await displayTranscription(result, state.transferredSamples);
+                await displayTranscription(result, samplesSnapshot, filenameSnapshot);
                 refreshFileList();
             }
         } catch (error) {
             log(`Error: ${error.message}`, 'error');
         } finally {
+            stopSessionKeepalive();
             clearInterval(timer);
             if (cancelBtn) cancelBtn.classList.add('hidden');
             elements.transcribeBtn.disabled = false;

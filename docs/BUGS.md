@@ -4,12 +4,6 @@
 
 ### 2026-01-30
 
-- [ ] **P2: BLE session times out during transcription**
-
-  TP-7 device has session timeout (~30s?). While waiting for transcription API (10-30+ sec), BLE disconnects. Auto-reconnect now restores the session (GREETING + START_SESSION), but keepalive during the API call is not yet implemented — the disconnect still interrupts the user's flow.
-
-  Remaining fix: send keepalive pings while the API call is in flight.
-
 - [ ] **P2: No visual indicator of playback position when paused**
 
   When audio paused, no word stays highlighted. User loses track of position in transcript.
@@ -19,6 +13,10 @@
 ---
 
 ## Fixed
+
+### 2026-07-13
+
+- [x] BLE session times out during transcription - startSessionKeepalive()/stopSessionKeepalive() (js/ble.js) send a GREETING ping every 10s while the transcription API call is in flight
 
 ### 2026-07-04
 

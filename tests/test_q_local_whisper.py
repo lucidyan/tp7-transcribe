@@ -151,9 +151,9 @@ def test_local_whisper_renders_segment_timestamps(ready_page):
     assert spans[0]["start"] == "0"
     assert spans[1]["start"] == "1.6"
 
-    # Timeline uses segment-level markers when segments are present
+    # Timeline uses WORD-level markers (state.timelineWords) — 4 nested words
     markers = ready_page.evaluate("document.querySelectorAll('#tp7-words .tp7-word').length")
-    assert markers == 2
+    assert markers == 4
 
     assert not has_class(ready_page, "#result-section", "hidden")
     text = ready_page.evaluate("document.getElementById('transcription')?.textContent || ''")
@@ -161,17 +161,17 @@ def test_local_whisper_renders_segment_timestamps(ready_page):
 
 
 def test_local_whisper_word_timestamps_surfaced(ready_page):
-    """whisper.cpp nests words in segments; the app flattens them to result.words (used
-    for word-level seek), but display/timeline uses segments when segments exist."""
+    """whisper.cpp nests words in segments; the app flattens them to result.words and
+    renders WORD-level timeline markers (display spans stay segment-level)."""
     use_local_provider(ready_page)
     set_api_key(ready_page)
     ready_page.evaluate(INSTALL_LOCAL_FETCH)
     ready_page.click("#transcribe-btn")
     wait_for_transcribe_complete(ready_page)
 
-    # Segments drive the timeline markers (2 segments → 2 markers at distinct positions)
+    # Words drive the timeline markers (4 nested words → 4 markers at distinct positions)
     starts = ready_page.evaluate(
         "Array.from(document.querySelectorAll('#tp7-words .tp7-word')).map(m => m.style.left)"
     )
-    assert len(starts) == 2
-    assert len(set(starts)) == 2  # distinct positions → real timestamps
+    assert len(starts) == 4
+    assert len(set(starts)) == 4  # distinct positions → real timestamps

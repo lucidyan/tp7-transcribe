@@ -142,6 +142,7 @@ export function handleIncoming(data) {
             applyRecordingState(evt);
             break;
         case 'audio_complete':
+            state.audioComplete = true;
             log('Audio transfer complete signal received');
             break;
         case 'greeting':
@@ -188,12 +189,16 @@ function applyTrackEvent(evt) {
     }
 
     const filename = evt.folder + '/' + evt.filename;
+    const isNewFile = state.currentFilename !== filename;
 
-    if (state.currentFilename && state.currentFilename !== filename) {
+    if (state.currentFilename && isNewFile) {
         resetTrackState();
     }
 
     state.currentFilename = filename;
+    if (isNewFile && evt.numTracks > 1) {
+        log(`Note: this recording has ${evt.numTracks} tracks; only track 1 is transferred.`);
+    }
     registerSeenFile(filename, {
         date: state.tp7RecordDate?.toISOString() || null,
         duration: state.tp7FileDuration,
@@ -359,8 +364,6 @@ export async function connect() {
         state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
         state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
 
-        applyConnectedUI(state.bleDevice.name);
-
         await sleep(DELAY_AFTER_CONNECT_MS);
 
         // Send GREETING first (official app pattern)
@@ -373,6 +376,9 @@ export async function connect() {
         log('Starting session...');
         await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
 
+        // Handshake succeeded — only now show the connected UI
+        applyConnectedUI(state.bleDevice.name);
+
         await sleep(DELAY_SESSION_INIT_MS);
 
         if (state.pathBytes) {
@@ -384,6 +390,12 @@ export async function connect() {
     } catch (err) {
         console.error('Connect error:', err);
         log(`Error: ${err?.message || String(err)}`, 'error');
+        // Tear down the half-open connection so status/buttons stay consistent
+        // (onDisconnected resets the UI; intentional flag suppresses auto-reconnect).
+        if (state.bleDevice?.gatt?.connected) {
+            intentionalDisconnect = true;
+            state.bleDevice.gatt.disconnect();
+        }
         setConnectButtonAvailable(true);
     }
 }
@@ -456,15 +468,17 @@ async function attemptReconnect() {
                 state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
                 state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
 
-                log(`Reconnected to ${state.bleDevice.name}`, 'success');
-                applyConnectedUI(state.bleDevice.name, 'Bluetooth');
-
                 await sleep(DELAY_AFTER_CONNECT_MS);
                 if (reconnectWasCancelled(token)) return;
                 await bleSend(frame(greeting(nextRid())), 'GREETING');
                 await sleep(DELAY_AFTER_GREETING_MS);
                 if (reconnectWasCancelled(token)) return;
                 await bleSend(frame(cmd(CMD.START_SESSION, nextRid())), 'START_SESSION');
+
+                // Handshake succeeded — only now show the connected UI
+                log(`Reconnected to ${state.bleDevice.name}`, 'success');
+                applyConnectedUI(state.bleDevice.name, 'Bluetooth');
+
                 await sleep(DELAY_SESSION_INIT_MS);
                 if (reconnectWasCancelled(token)) return;
 
@@ -536,13 +550,52 @@ export function disconnect() {
     }
 }
 
-/** Tear down a USB MIDI session: drop the input listener and clear transport state. */
+/** Tear down a USB MIDI session: stop the device session, close ports, clear state. */
 function teardownUsb() {
+    // Best-effort STOP_SESSION so the TP-7 leaves APP mode. On a physical unplug
+    // the send fails — swallow it, the ports are already gone.
+    if (state.usbOutput) {
+        try {
+            state.usbOutput.send(Array.from(cmd(CMD.STOP_SESSION, nextRid())));
+        } catch { /* port already gone */ }
+    }
     if (state.usbInput) state.usbInput.onmidimessage = null;
+    try { state.usbInput?.close?.()?.catch?.(() => {}); } catch { /* ignore */ }
+    try { state.usbOutput?.close?.()?.catch?.(() => {}); } catch { /* ignore */ }
     state.usbInput = null;
     state.usbOutput = null;
     state.characteristic = null;
     state.transport = null;
+}
+
+// --- Session keepalive ---
+// The TP-7 drops an idle session (~30s). During long transcription API calls
+// nothing is sent, so the device disconnects mid-flow. main.js wraps the API
+// request in startSessionKeepalive()/stopSessionKeepalive().
+
+const KEEPALIVE_INTERVAL_MS = 10000;
+let keepaliveTimer = null;
+
+/**
+ * Start a periodic benign GREETING ping over the active transport so the
+ * device session doesn't time out. Safe to call repeatedly (restarts the
+ * timer). Send errors are logged, never thrown.
+ */
+export function startSessionKeepalive() {
+    stopSessionKeepalive();
+    keepaliveTimer = setInterval(() => {
+        if (!state.characteristic) return;  // not connected — skip, keep the timer
+        sendSysex(greeting(nextRid()), 'KEEPALIVE')
+            .catch(err => log(`Keepalive send failed: ${err?.message || String(err)}`, 'error'));
+    }, KEEPALIVE_INTERVAL_MS);
+}
+
+/** Stop the session keepalive started by startSessionKeepalive(). */
+export function stopSessionKeepalive() {
+    if (keepaliveTimer) {
+        clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+    }
 }
 
 /**
@@ -646,5 +699,9 @@ export async function tp7MuteDevice(muted) {
 export async function tp7LoadFile(folder, filename) {
     if (!state.characteristic) return;
     log(`Loading: ${folder}/${filename}`);
-    await sendSysex(cmd(CMD.LOAD_FILE, nextRid(), loadFileArgs(folder, filename)), 'LOAD_FILE');
+    try {
+        await sendSysex(cmd(CMD.LOAD_FILE, nextRid(), loadFileArgs(folder, filename)), 'LOAD_FILE');
+    } catch (err) {
+        log(`Load failed: ${err?.message || String(err)}`, 'error');
+    }
 }

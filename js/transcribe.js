@@ -24,12 +24,13 @@ export function cancelTranscription() {
     currentAbort?.abort();
 }
 
-// Rebuild the TP-7 timeline markers from the same array that drives the text
-// spans, so updateWordHighlight's activeIndex addresses both by index.
+// Rebuild the TP-7 timeline markers from state.timelineWords, which may be
+// denser than the text spans (word-level vs segment-level) — the preview
+// controller matches markers by TIME over state.timelineWords, not by index.
 function renderTimelineMarkers(items, duration) {
     if (!elements.tp7Words) return;
     elements.tp7Words.innerHTML = '';
-    if (!duration || !items?.length) return;
+    if (!duration || !Array.isArray(items) || items.length === 0) return;
     items.forEach((item) => {
         const marker = document.createElement('div');
         marker.className = 'tp7-word';
@@ -46,7 +47,14 @@ function showTranscriptionError(message) {
     setTimeout(() => { elements.transcriptionEl.style.color = ''; }, 5000);
 }
 
-function parseAllowedEndpoint(endpoint) {
+/**
+ * Parse an endpoint URL, enforcing the HTTPS-or-localhost policy.
+ * Shared with the provider Test probe so it can't accept endpoints
+ * the real send would refuse.
+ * @param {string} endpoint
+ * @returns {URL|null}
+ */
+export function parseAllowedEndpoint(endpoint) {
     let url;
     try {
         url = new URL(endpoint);
@@ -85,9 +93,16 @@ export async function transcribe(wavBlob, providers) {
 
     const endpoint = elements.endpointInput.value.trim();
     const keyHeader = elements.keyHeaderInput.value;
-    let params = {};
-    try { params = JSON.parse(elements.paramsJson.value); } catch {
-        log('Invalid params JSON, using defaults', 'error');
+    let params;
+    try {
+        params = JSON.parse(elements.paramsJson.value);
+        // 'null', arrays and scalars parse fine but aren't param maps
+        if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+            throw new Error('params must be a JSON object');
+        }
+    } catch {
+        log('Invalid params JSON, using provider defaults', 'error');
+        params = providers[providerId]?.defaultParams || {};
     }
 
     if (!endpoint) {
@@ -183,29 +198,40 @@ export async function transcribe(wavBlob, providers) {
         }
         showTranscriptionError(`Transcription failed: ${err.message}`);
         return null;
+    } finally {
+        // A settled request must not be abortable later (e.g. by batch Stop)
+        currentAbort = null;
     }
 }
 
 /**
  * Display transcription result in UI
  * @param {TranscriptionResult} result - Transcription result
- * @param {number[]} samples - PCM samples for duration calculation
+ * @param {number[]|null} samples - PCM samples for duration calculation — the
+ *   caller's snapshot from BEFORE awaiting transcribe(); a TRACK_EVENT during
+ *   the request may have reset state.transferredSamples
+ * @param {string} [filename] - Save key snapshot; falls back to state
  */
-export async function displayTranscription(result, samples) {
+export async function displayTranscription(result, samples, filename) {
     state.transcriptionText = result?.text || '';
 
     if (!state.transcriptionText) {
+        state.words = [];
+        state.timelineWords = [];
         elements.transcriptionEl.textContent = 'No transcription available';
         return;
     }
 
     // Prefer segments (have punctuation), fall back to words
-    const segments = result.segments || [];
-    const words = result.words || [];
+    const segments = Array.isArray(result.segments) ? result.segments : [];
+    const words = Array.isArray(result.words) ? result.words : [];
 
-    // Use segments for display (includes punctuation), words for timeline density
+    // Segments drive the text spans (punctuation); word-level timestamps, when
+    // present, drive the timeline markers for density.
     state.words = segments.length > 0 ? segments : words;
-    const duration = samples.length / ADPCM.SAMPLE_RATE;
+    state.timelineWords = words.length > 0 ? words : state.words;
+    // Without samples, skip duration-dependent parts (markers) instead of crashing.
+    const duration = samples ? samples.length / ADPCM.SAMPLE_RATE : 0;
 
     elements.transcriptionEl.innerHTML = '';
     if (segments.length > 0) {
@@ -242,9 +268,7 @@ export async function displayTranscription(result, samples) {
         log(`Transcription: plain text`);
     }
 
-    // Render markers from the same array as state.words so updateWordHighlight's
-    // activeIndex addresses both the text spans and the timeline markers.
-    renderTimelineMarkers(state.words, duration);
+    renderTimelineMarkers(state.timelineWords, duration);
 
     elements.resultSection.classList.remove('hidden');
 
@@ -256,12 +280,15 @@ export async function displayTranscription(result, samples) {
 
     // Save under the file the audio was actually transferred from — the device
     // may have navigated elsewhere (currentFilename) since the transfer.
-    const saveKey = state.transferredFilename || state.currentFilename;
+    const saveKey = filename || state.transferredFilename || state.currentFilename;
     if (saveKey) {
         try {
             await saveTranscription(saveKey, {
                 text: state.transcriptionText,
                 words: state.words,
+                // Optional field: only persisted when word-level markers differ
+                // from words; displaySavedTranscription falls back to words.
+                timelineWords: state.timelineWords !== state.words ? state.timelineWords : undefined,
                 date: state.tp7RecordDate?.toISOString() || null,
                 duration: state.tp7FileDuration,
                 sampleRate: state.tp7SampleRate,
@@ -287,10 +314,13 @@ export async function displayTranscription(result, samples) {
  * @returns {string}
  */
 function formatSrtTime(seconds) {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    const ms = Math.round((seconds % 1) * 1000);
+    // Work in whole milliseconds so rounding carries into seconds (1.9996s must
+    // become 00:00:02,000, not 00:00:01,1000); clamp NaN/Infinity/negatives to 0.
+    const totalMs = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 1000)) : 0;
+    const h = Math.floor(totalMs / 3600000);
+    const m = Math.floor((totalMs % 3600000) / 60000);
+    const s = Math.floor((totalMs % 60000) / 1000);
+    const ms = totalMs % 1000;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
 }
 
@@ -403,11 +433,17 @@ function updateProviderMeta(provider) {
  */
 export function displaySavedTranscription(data) {
     state.transcriptionText = data.text || '';
-    state.words = data.words || [];
+    // Defensive: imported data may carry words of the wrong type
+    state.words = Array.isArray(data.words)
+        ? data.words.filter(w => w && typeof w === 'object')
+        : [];
+    state.timelineWords = Array.isArray(data.timelineWords) && data.timelineWords.length > 0
+        ? data.timelineWords
+        : state.words;
 
-    // Rebuild markers from the saved words (they carry start/end), so the
+    // Rebuild markers from the saved timestamps (they carry start/end), so the
     // timeline matches THIS file instead of keeping the previous file's markers.
-    renderTimelineMarkers(state.words, data.duration || state.tp7FileDuration);
+    renderTimelineMarkers(state.timelineWords, data.duration || state.tp7FileDuration);
 
     elements.transcriptionEl.innerHTML = '';
     if (state.words.length > 0) {

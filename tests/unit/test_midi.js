@@ -7,7 +7,7 @@ import {
     midi7bitPack, midi7bitUnpack, readUint32LE, uint32ToLE,
     encode7bitLE, encodeInlineMsbLE32, decodeInlineMsbLE32,
     isDataByte, isProductCmd, readFirstDataByte, collectDataBytes,
-    extractDataBytes, isSysexHeader
+    extractDataBytes, isSysexHeader, loadFileArgs
 } from '../../js/lib/midi.js';
 import { SYSEX, TE_CMD } from '../../js/lib/constants.js';
 
@@ -207,6 +207,29 @@ describe('extractDataBytes', () => {
     it('returns empty for no data bytes', () => {
         const data = new Uint8Array([0xF0, 0x80, 0xF7]);
         assert.deepEqual(extractDataBytes(data, 1), []);
+    });
+});
+
+describe('loadFileArgs', () => {
+    it('encodes folder and filename with null terminators', () => {
+        const expected = [
+            ...[...'recordings'].map(c => c.charCodeAt(0)), 0x00,
+            ...[...'a.wav'].map(c => c.charCodeAt(0)), 0x00
+        ];
+        assert.deepEqual(loadFileArgs('recordings', 'a.wav'), expected);
+    });
+
+    it('produces only 7-bit-safe bytes for ASCII names', () => {
+        const args = loadFileArgs('library', '2026-02-05_174950_000.wav');
+        assert.ok(args.every(b => b < 0x80));
+    });
+
+    it('throws on a non-ASCII filename (UTF-8 bytes >= 0x80 are illegal in SysEx)', () => {
+        assert.throws(() => loadFileArgs('recordings', 'café.wav'), /7-bit ASCII/);
+    });
+
+    it('throws on a non-ASCII folder', () => {
+        assert.throws(() => loadFileArgs('récordings', 'a.wav'), /7-bit ASCII/);
     });
 });
 

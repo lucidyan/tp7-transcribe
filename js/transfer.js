@@ -18,41 +18,54 @@ const BYTES_PER_KB = 1024;
 
 /**
  * Transfer audio data from TP-7 device
- * @returns {Promise<number[]>} Decoded PCM samples
+ * @returns {Promise<Int16Array>} Decoded PCM samples
  */
 export async function transferAudio() {
     resetPackets();
+    state.audioComplete = false;
 
-    log('Starting transfer...');
-    await sendSysex(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)), 'ENTER_FILE_TRANSFER');
-    await sleep(DELAY_ENTER_TRANSFER_MS);
+    try {
+        log('Starting transfer...');
+        await sendSysex(cmd(CMD.ENTER_FILE_TRANSFER, nextRid(), fileTransferPath(state.pathBytes)), 'ENTER_FILE_TRANSFER');
+        await sleep(DELAY_ENTER_TRANSFER_MS);
 
-    log('Requesting audio...');
-    const track = 0;
-    await sendSysex(cmd(CMD.REQUEST_AUDIO, nextRid(), requestAudioArgs(track)), 'REQUEST_AUDIO');
+        log('Requesting audio...');
+        const track = 0;
+        await sendSysex(cmd(CMD.REQUEST_AUDIO, nextRid(), requestAudioArgs(track)), 'REQUEST_AUDIO');
 
-    // Wait for transfer to complete (poll until no new packets arrive)
-    let lastCount = 0;
-    let stallCount = 0;
-    for (let i = 0; i < MAX_POLLS; i++) {
-        await sleep(POLL_INTERVAL_MS);
-        if (!state.characteristic) {
-            throw new Error('Transport disconnected during transfer');
-        }
-        if (state.packets.length !== lastCount) {
-            lastCount = state.packets.length;
-            stallCount = 0;
-        } else {
-            stallCount++;
-            if (stallCount > STALL_THRESHOLD && state.packets.length > 0) break;
-            if (stallCount >= NO_DATA_TIMEOUT && state.packets.length === 0) {
-                throw new Error('No audio data received from device (15s timeout)');
+        // Wait for the device's AUDIO_COMPLETE signal. The stall path stays as a
+        // fallback success: real BLE devices historically finish without the signal.
+        let lastCount = 0;
+        let stallCount = 0;
+        for (let i = 0; i < MAX_POLLS; i++) {
+            await sleep(POLL_INTERVAL_MS);
+            if (!state.characteristic) {
+                throw new Error('Transport disconnected during transfer');
+            }
+            if (state.audioComplete) break;
+            if (state.packets.length !== lastCount) {
+                lastCount = state.packets.length;
+                stallCount = 0;
+            } else {
+                stallCount++;
+                if (stallCount > STALL_THRESHOLD && state.packets.length > 0) break;
+                if (stallCount >= NO_DATA_TIMEOUT && state.packets.length === 0) {
+                    throw new Error('No audio data received from device (15s timeout)');
+                }
             }
         }
-    }
 
-    if (state.packets.length === 0) {
-        throw new Error('Transfer ended with no audio data received');
+        if (state.packets.length === 0) {
+            throw new Error('Transfer ended with no audio data received');
+        }
+    } catch (err) {
+        // Best-effort QUIT so the device doesn't stay stuck in transfer mode.
+        if (state.characteristic) {
+            try {
+                await sendSysex(cmd(CMD.QUIT_FILE_TRANSFER, nextRid()), 'QUIT_FILE_TRANSFER');
+            } catch { /* transport already gone */ }
+        }
+        throw err;
     }
 
     const totalBytes = state.packets.reduce((sum, p) => sum + p.payload.length, 0);

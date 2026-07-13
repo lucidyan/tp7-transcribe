@@ -50,11 +50,33 @@ describe('decodeADPCM — logical-message reassembly + normalization', () => {
     });
 
     it('resets codec state per block (two USB blocks decode independently)', () => {
+        // Second block's offset = samples decoded so far (2 data bytes × 2 nibbles = 4).
         const samples = decodeADPCM([
             { type: 'audio_block', payload: message(0, 0, 0, [0x11, 0x22]) },
-            { type: 'audio_block', payload: message(250, 0, 0, [0x33, 0x44]) }
+            { type: 'audio_block', payload: message(4, 0, 0, [0x33, 0x44]) }
         ]);
         assert.equal(samples.length, 8);
+    });
+
+    it('returns an Int16Array (typed pipeline, no plain-array copies)', () => {
+        const samples = decodeADPCM([{ type: 'audio_block', payload: message(0, 0, 0, [0x11, 0x11]) }]);
+        assert.ok(samples instanceof Int16Array);
+    });
+
+    it('anchors on the first block offset (transfers need not start at sample 0)', () => {
+        const samples = decodeADPCM([
+            { type: 'audio_block', payload: message(1000, 0, 0, [0x11, 0x22]) },
+            { type: 'audio_block', payload: message(1004, 0, 0, [0x33, 0x44]) }
+        ]);
+        assert.equal(samples.length, 8);
+    });
+
+    it('throws on a sample-offset gap (lost block must not silently shift audio)', () => {
+        assert.throws(() => decodeADPCM([
+            { type: 'audio_block', payload: message(0, 0, 0, [0x11, 0x22]) },
+            // First block produced 4 samples, but this one claims offset 12 → a block was lost.
+            { type: 'audio_block', payload: message(12, 0, 0, [0x33, 0x44]) }
+        ]), /gap/i);
     });
 
     it('BLE: a message split across DATA_FIRST + DATA_CONT decodes identically to one USB block', () => {
@@ -70,18 +92,18 @@ describe('decodeADPCM — logical-message reassembly + normalization', () => {
     it('BLE: each new DATA_FIRST starts a fresh block', () => {
         const samples = decodeADPCM([
             { type: PKT.DATA_FIRST, payload: message(0, 0, 0, [0x11, 0x22]) },
-            { type: PKT.DATA_FIRST, payload: message(250, 0, 0, [0x33, 0x44]) }
+            { type: PKT.DATA_FIRST, payload: message(4, 0, 0, [0x33, 0x44]) }
         ]);
         assert.equal(samples.length, 8);
     });
 
     it('ignores a DATA_CONT with no preceding DATA_FIRST', () => {
         const samples = decodeADPCM([{ type: PKT.DATA_CONT, payload: new Uint8Array([1, 2, 3, 4, 5, 6, 7]) }]);
-        assert.deepEqual(samples, []);
+        assert.equal(samples.length, 0);
     });
 
     it('returns empty when there are no audio packets', () => {
-        assert.deepEqual(decodeADPCM([{ type: 'track_event' }]), []);
+        assert.equal(decodeADPCM([{ type: 'track_event' }]).length, 0);
     });
 
     it('normalizes to a target RMS near 2000', () => {

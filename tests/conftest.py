@@ -39,6 +39,21 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture(scope="session")
 def server():
     """Start serve.py and wait for port 8443."""
+    # Fail fast if something else already listens on 8443 — otherwise the
+    # readiness loop below would mistake a foreign process for our serve.py
+    # and the whole suite would silently run against the wrong server.
+    import socket
+    probe = socket.socket()
+    probe.settimeout(1)
+    try:
+        if probe.connect_ex(("localhost", 8443)) == 0:
+            raise RuntimeError(
+                "Port 8443 is already in use — stop the process listening on it "
+                "(e.g. a manually started serve.py) before running the tests"
+            )
+    finally:
+        probe.close()
+
     # DEVNULL, not PIPE: serve.py logs every request to stderr, and nothing here
     # drains the pipe. At ~64KB (~43 tests' worth of requests) the pipe buffer
     # fills, the server blocks on write, and the whole suite wedges on page.goto.
@@ -90,7 +105,6 @@ def browser_instance(_playwright):
         args=[
             "--ignore-certificate-errors",
             "--allow-insecure-localhost",
-            "--disable-web-security",
             "--autoplay-policy=no-user-gesture-required",
         ],
     )

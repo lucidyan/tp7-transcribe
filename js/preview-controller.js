@@ -8,6 +8,7 @@ export function initPreviewController() {
     let previewAudio = null;
     let previewBlobUrl = null;
     let lastActiveWordIndex = -1;
+    let lastActiveMarkerIndex = -1;
     // Device-follow tracking: the TP-7 ring is a scrub control with no dedicated
     // message — we infer scrub/hold from the POSITION_EVENT stream.
     let lastDevSec = null;
@@ -107,8 +108,19 @@ export function initPreviewController() {
         pauseAtPosition(state.tp7CurrentPosition);
     }
 
+    // A pending catch-up pause targets the PRE-seek position; once currentTime is
+    // force-set it is stale (e.g. Stop seeks to 0 and the preview would play from
+    // the beginning until the timer fires). Honor the owed pause now, then seek.
+    function honorPendingPause() {
+        if (pendingPauseTimer) {
+            cancelPendingPause();
+            if (previewAudio && !previewAudio.paused) previewAudio.pause();
+        }
+    }
+
     function syncPreviewSeek(seconds) {
         if ((state.previewEnabled || !state.characteristic) && previewAudio) {
+            honorPendingPause();
             previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
         }
     }
@@ -116,6 +128,7 @@ export function initPreviewController() {
     function resetPreview() {
         state.previewEnabled = false;
         lastActiveWordIndex = -1;
+        lastActiveMarkerIndex = -1;
         lastDevSec = null;
         heldByDevice = false;
         stallCount = 0;
@@ -168,6 +181,7 @@ export function initPreviewController() {
             const drift = previewAudio.currentTime - seconds;
             const canSnap = previewAudio.paused || (now - lastSnapAt) > SNAP_COOLDOWN_MS;
             if (Math.abs(drift) > HARD_SNAP_SEC && canSnap) {
+                honorPendingPause();
                 previewAudio.currentTime = Math.min(seconds, previewAudio.duration || seconds);
                 previewAudio.playbackRate = 1;
                 lastSnapAt = now;
@@ -230,29 +244,50 @@ export function initPreviewController() {
             }
         }
 
-        if (activeIndex === lastActiveWordIndex) return;
-        lastActiveWordIndex = activeIndex;
-
-        const wordSpans = elements.transcriptionEl.querySelectorAll('.word');
-        wordSpans.forEach((span, index) => {
-            span.classList.toggle('active', index === activeIndex);
-        });
-
-        const timelineWords = elements.tp7Words?.querySelectorAll('.tp7-word');
-        if (timelineWords) {
-            timelineWords.forEach((wordElement, index) => {
-                wordElement.classList.toggle('active', index === activeIndex);
-            });
+        // Timeline markers render from state.timelineWords (word-level — a
+        // different array than the span-level state.words), so they need their
+        // own time-based scan. Old saved data has no timelineWords: fall back to
+        // the span index, which then matches the markers 1:1.
+        let markerIndex = activeIndex;
+        if (state.timelineWords && state.timelineWords.length > 0) {
+            markerIndex = -1;
+            for (let i = 0; i < state.timelineWords.length; i++) {
+                const word = state.timelineWords[i];
+                if (seconds >= word.start && seconds <= word.end) {
+                    markerIndex = i;
+                    break;
+                }
+            }
         }
 
-        if (activeIndex < 0 || !wordSpans[activeIndex]) return;
+        if (activeIndex !== lastActiveWordIndex) {
+            lastActiveWordIndex = activeIndex;
 
-        const activeSpan = wordSpans[activeIndex];
-        const containerRect = elements.transcriptionEl.getBoundingClientRect();
-        const spanRect = activeSpan.getBoundingClientRect();
+            const wordSpans = elements.transcriptionEl.querySelectorAll('.word');
+            wordSpans.forEach((span, index) => {
+                span.classList.toggle('active', index === activeIndex);
+            });
 
-        if (spanRect.top < containerRect.top || spanRect.bottom > containerRect.bottom) {
-            activeSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const activeSpan = activeIndex >= 0 ? wordSpans[activeIndex] : null;
+            if (activeSpan) {
+                const containerRect = elements.transcriptionEl.getBoundingClientRect();
+                const spanRect = activeSpan.getBoundingClientRect();
+
+                if (spanRect.top < containerRect.top || spanRect.bottom > containerRect.bottom) {
+                    activeSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }
+        }
+
+        if (markerIndex !== lastActiveMarkerIndex) {
+            lastActiveMarkerIndex = markerIndex;
+
+            const timelineWords = elements.tp7Words?.querySelectorAll('.tp7-word');
+            if (timelineWords) {
+                timelineWords.forEach((wordElement, index) => {
+                    wordElement.classList.toggle('active', index === markerIndex);
+                });
+            }
         }
     }
 
