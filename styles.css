@@ -359,17 +359,13 @@ header .conn-tab { padding: 4px 12px; font-size: 0.8rem; }
     border-color: var(--accent);
 }
 
-.rec-btn {
-    background: rgba(244, 67, 54, 0.15);
-    border-color: var(--danger);
-    color: var(--danger);
-}
-
-.rec-btn.active {
-    background: var(--danger);
-    color: white;
+/* Shown only while the recorder reports that it is recording */
+.rec-badge {
+    flex-shrink: 0;
     animation: rec-pulse 1s ease-in-out infinite;
 }
+
+.rec-badge[hidden] { display: none; }
 
 @keyframes rec-pulse {
     0%, 100% { opacity: 1; }

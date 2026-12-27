@@ -392,7 +392,7 @@ function applyRecordingState(evt) {
     state.tp7Recording = evt.recording;
     if (evt.recording) state.revision++;
     log(`Recording: ${state.tp7Recording ? 'yes' : 'no'}`);
-    elements.tp7RecBtn.classList.toggle('active', state.tp7Recording);
+    elements.tp7Rec.hidden = !state.tp7Recording;
     if (state.tp7Recording) {
         if (state.tp7Playing) {
             state.tp7Playing = false;
@@ -542,7 +542,7 @@ export function onDisconnected(evt) {
     state.tp7Playing = false;
     state.tp7Recording = false;
     elements.tp7PlayBtn.textContent = '▶';
-    elements.tp7RecBtn.classList.remove('active');
+    elements.tp7Rec.hidden = true;
     if (onPreviewPause) onPreviewPause();
     if (elements.deviceInfoSection) elements.deviceInfoSection.classList.add('hidden');
 

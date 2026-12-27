@@ -40,6 +40,7 @@ def test_recording_state_active_disables_controls(page):
     assert "REC" in duration_text
     assert is_disabled(page, "#tp7-seek")
     assert is_disabled(page, "#tp7-stop-btn")
+    assert page.is_visible("#tp7-rec")
 
 
 def test_recording_state_inactive_restores_controls(page):
@@ -54,6 +55,7 @@ def test_recording_state_inactive_restores_controls(page):
 
     assert not is_disabled(page, "#tp7-seek")
     assert not is_disabled(page, "#tp7-stop-btn")
+    assert page.is_hidden("#tp7-rec")
 
 
 # ===========================================================================

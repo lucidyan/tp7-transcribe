@@ -47,7 +47,7 @@ const CMD_SCAN_WINDOW = 4;     // bytes to scan for command label in TX packets
  * @property {HTMLButtonElement} downloadBtn
  * @property {HTMLButtonElement} tp7PlayBtn
  * @property {HTMLButtonElement} tp7StopBtn
- * @property {HTMLButtonElement} tp7RecBtn
+ * @property {HTMLElement} tp7Rec
  * @property {HTMLInputElement} tp7Seek
  * @property {HTMLElement} tp7Current
  * @property {HTMLElement} tp7Duration
@@ -109,7 +109,7 @@ export const elements = {
     downloadBtn: null,
     tp7PlayBtn: null,
     tp7StopBtn: null,
-    tp7RecBtn: null,
+    tp7Rec: null,
     tp7Seek: null,
     tp7Current: null,
     tp7Duration: null,
@@ -173,7 +173,7 @@ export function initElements() {
     elements.downloadBtn = document.getElementById('download-btn');
     elements.tp7PlayBtn = document.getElementById('tp7-play-btn');
     elements.tp7StopBtn = document.getElementById('tp7-stop-btn');
-    elements.tp7RecBtn = document.getElementById('tp7-rec-btn');
+    elements.tp7Rec = document.getElementById('tp7-rec');
     elements.tp7Seek = document.getElementById('tp7-seek');
     elements.tp7Current = document.getElementById('tp7-current');
     elements.tp7Duration = document.getElementById('tp7-duration');
