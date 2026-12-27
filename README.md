@@ -2,13 +2,12 @@
 
 Web app for transferring audio from [Teenage Engineering TP-7](https://teenage.engineering/products/tp-7) and transcribing with any ASR provider.
 
-## Transfer and navigation
+## Transfer
 
 - Connect over Bluetooth or USB MIDI and wait for the active session. Disconnect before changing transport. The file list includes both saved transcripts and recordings seen in this session.
 - Transfer a speech preview at 16 kHz mono, choose the track, start, duration and normalization, or download the WAV directly. Excerpts are download only. Cancel and resume use complete seconds and require the same file and session.
 - Use **Original quality** to select a USB file via the system file picker or a copy obtained through MTP. Save original preserves all bytes. Integer PCM WAV also supports native-rate channel export. This mode works offline.
-- To use **Device files**, check **Enable Controls firmware commands**. The setting is off by default. Build 1.1.16 adds file and folder navigation and current-folder listing. Build 1.1.17 adds recorder info, cue listing and settings. The bar buttons assume 4/4 and require a file tempo. Settings require explicit Apply. The browser cannot verify durable storage of these changes.
-- See [protocol notes](docs/MIDI_SYSEX.md) for the stock commands and local extension. Hardware validation is pending.
+- See [protocol notes](docs/MIDI_SYSEX.md) for the stock 1.1.11 commands. Hardware validation is pending.
 
 ## The Problem
 

@@ -31,18 +31,6 @@ test('REQUEST_AUDIO carries LE32 seconds and length, no track byte', () => {
     assert.throws(() => fileTransferPath([0], 6));
 });
 
-test('parse action state, including empty folder and a catalogue entry', () => {
-    const status = packet(86, [9, 1, 0, 0, 0, 0, 0, ...new Array(20).fill(0)]);
-    assert.equal(status.mode, 'library');
-    assert.equal(status.selected, false);
-    assert.equal(status.count, 0);
-    const entry = packet(87, [128, 1, 0, 1, 0, 0, 0, ...new TextEncoder().encode('Пример.wav\0library/a\0')]);
-    assert.equal(entry.index, 384);
-    assert.equal(entry.filename, 'Пример.wav');
-    assert.equal(entry.folder, 'library/a');
-    assert.equal(packet(87, [1,2,3]), null);
-});
-
 const block = ms => Uint8Array.from([...uint32ToLE(ms), 1,0,0, ...new Uint8Array(2000)]);
 test('complete blocks and resume at both recording rates', () => {
     for (const rate of [48000,96000]) {
@@ -63,6 +51,22 @@ test('complete blocks and resume at both recording rates', () => {
         assert.equal(next.finish(false)[0], 256);
         assert.equal(next.finish(true)[0], 0);
     }
+});
+
+test('Bluetooth blocks align with or without the sequence and opcode bytes', () => {
+    for (const lead of [[], [0x47], [9, 0x47]]) {
+        const s = previewStream(previewRange(48000,48000,0,0));
+        for (let i=0;i<4;i++) {
+            const bytes = [...lead, ...block(i*250)];
+            s.receive({type:'data_first', payload:bytes.slice(0, 246)});
+            s.receive({type:'data_cont', payload:bytes.slice(246, 1975)});
+            s.receive(parsePacket(Uint8Array.from([4, ...bytes.slice(1975)])));
+        }
+        assert.equal(s.finish(false).length, 16000);
+    }
+    const s = previewStream(previewRange(48000,48000,0,0));
+    s.receive({type:'data_first', payload:block(250)});
+    assert.throws(() => s.receive({type:'data_first', payload:[1]}), /gap/);
 });
 
 test('reject missing first, middle, tail, malformed and duplicate blocks', () => {
@@ -112,15 +116,3 @@ test('embedded status bytes cannot report a successful session', () => {
     assert.equal(parsePacket(wrapMidiMessage(cmd(0x42, 1, [1]).slice(0,-1))), null);
 });
 
-test('empty fuel gauge and invalid free cluster cache are unknown', () => {
-    const args = new Array(43).fill(0);
-    args[1] = 255;
-    args[2] = 3;
-    args.fill(255, 3, 7);
-    args[8] = 16;
-    args[11] = 8;
-    const info = packet(88, args);
-    assert.equal(info.battery, null);
-    assert.equal(info.freeBytes, null);
-    assert.equal(packet(89, [1, 1, 2, 0, 0, 0, 0]), null);
-});

@@ -1,4 +1,4 @@
-"""Controls firmware replies and stock transfer semantics, no physical device."""
+"""Stock 1.1.11 session and transfer semantics, no physical device."""
 from tests.helpers import connect_device, send_track_event, wait_for_log
 from tests.test_p_usb_midi import connect_usb
 
@@ -28,14 +28,6 @@ def reply(page, data):
     }""", data)
 
 
-def status(page, op, index=1, count=3, result=1):
-    reply(page, [86, op, result, 1, 1, 0, 0, 0, index, 0, 0, 0, count, 0, 0, 0] + [0] * 12)
-
-
-def wait_request(page, number):
-    page.wait_for_function("n => __midiMock.allWrites.filter(w => w[10] === 74).length >= n", arg=number)
-
-
 def test_usb_session_requires_confirmation(page):
     page.evaluate("__midiMock.confirmSession = false")
     page.select_option("#transport-select", "usb")
@@ -49,57 +41,17 @@ def test_usb_session_requires_confirmation(page):
 def test_inactive_recording_and_stale_notifications(page):
     connect_device(page)
     send_track_event(page)
-    page.check("#controls-firmware")
     page.evaluate("__bleMock.sendRecordingState(true)")
-    for button in ("#tp7-next-btn", "#transfer-btn", "#tp7-play-btn"):
+    for button in ("#transfer-btn", "#tp7-play-btn"):
         assert page.is_disabled(button)
     page.evaluate("__bleMock.sendRecordingState(false)")
     page.evaluate("__bleMock.sendSessionActive(false)")
-    assert page.is_disabled("#tp7-next-btn")
+    assert page.is_disabled("#transfer-btn")
     page.click("#disconnect-btn")
     connect_usb(page)
     page.evaluate("__midiMock.sendTrackEvent('recordings','active.wav')")
     page.evaluate("__bleMock.sendTrackEvent('library','old.wav')")
     assert page.inner_text("#filename") == "recordings/active.wav"
-
-
-def test_next_selects_unseen_file_and_honors_boundary(page):
-    connect_usb(page)
-    page.evaluate("__midiMock.sendTrackEvent('recordings','A.wav')")
-    assert page.is_hidden("#tp7-next-btn")
-    assert page.is_disabled("#tp7-next-btn")
-    assert page.is_hidden(".device-control")
-    page.check("#controls-firmware")
-    assert not writes(page, 74)
-    page.click("#tp7-next-btn")
-    assert writes(page, 74) == [[74, 125, 1, 126]]
-    status(page, 1)
-    assert page.is_disabled("#transfer-btn")
-    page.evaluate("__midiMock.sendTrackEvent('recordings','B.wav')")
-    page.wait_for_selector("#transfer-btn:enabled")
-    assert page.inner_text("#filename") == "recordings/B.wav"
-    page.click("#tp7-prev-btn")
-    status(page, 0, result=0)
-    wait_for_log(page, "No adjacent selection")
-    assert page.inner_text("#filename") == "recordings/B.wav"
-
-
-def test_catalogue_does_not_navigate_and_reopens_utf8(page):
-    connect_usb(page)
-    page.evaluate("__midiMock.sendTrackEvent('recordings','A.wav')")
-    page.check("#controls-firmware")
-    page.click(".device-control summary")
-    page.click('[data-remote="list"]')
-    status(page, 9, 0, 2)
-    names = ["A.wav", "Пример日本語🎙.wav"]
-    for i, name in enumerate(names):
-        wait_request(page, i + 2)
-        assert writes(page, 74)[-1] == [74, 124, i, 0]
-        reply(page, [87, i, 0, 0, 1, 0, 0, 0, *name.encode(), 0, *b"recordings", 0])
-    assert page.inner_text("#filename") == "recordings/A.wav"
-    page.locator("#device-files button").last.click()
-    page.wait_for_function("n => document.querySelector('#filename').textContent === n", arg="recordings/" + names[1])
-    assert writes(page, 74)[-1] == [74, *b"recordings", 0, *names[1].encode(), 0]
 
 
 def test_load_timeout_does_not_assume_success(page):
@@ -166,60 +118,6 @@ def test_early_complete_is_an_error(page):
     wait_for_log(page, "Incomplete audio")
     assert page.is_disabled("#download-btn")
     assert page.is_disabled("#transcribe-btn")
-
-
-def device_info(page, key=0, rate=0, armed=0):
-    data = [88, key, 72, 3, 0, 2, 0, 0, 2, 8, 0, 0, 8, 0, 0, 1]
-    data += [0] * 4 + [120, 0, 0, 0, 3, 0, 0, 0]
-    data += [1, 0, rate, 70, 0, 0, 1, 10, 20, 30, 0, 0, 0, armed, 0, 1]
-    reply(page, data)
-
-
-def test_recorder_info_explicit_rate_and_arm_lock(page):
-    connect_usb(page)
-    page.evaluate("__midiMock.sendTrackEvent('recordings','A.wav')")
-    page.check("#controls-firmware")
-    page.click(".device-control summary")
-    assert not writes(page, 74)
-    page.click("#read-info")
-    assert writes(page, 74) == [[74, 123, 0, 0]]
-    device_info(page)
-    page.wait_for_selector("#recorder-options:visible")
-    assert 'Battery 72%' in page.inner_text('#recorder-info')
-    assert '120 BPM' in page.inner_text('#recorder-info')
-    page.select_option("#record-rate", index=1)
-    assert len(writes(page, 74)) == 1
-    page.click("#apply-recorder")
-    wait_request(page, 2)
-    assert writes(page, 74)[-1] == [74, 123, 0, 0]
-    device_info(page)
-    wait_request(page, 3)
-    assert writes(page, 74)[-1] == [74, 123, 24, 1]
-    device_info(page, key=24, rate=1)
-    wait_for_log(page, "Recorder confirmed rate change")
-    page.click("#read-info")
-    device_info(page, rate=1, armed=1)
-    assert page.is_disabled("#apply-recorder")
-    assert len(writes(page, 74)) == 4
-
-
-def test_cue_and_bar_jump_use_file_rate_and_tempo(page):
-    connect_usb(page)
-    page.evaluate("__midiMock.sendTrackEvent('recordings','A.wav')")
-    page.check("#controls-firmware")
-    page.click(".device-control summary")
-    page.click("#read-cues")
-    device_info(page)
-    wait_request(page, 2)
-    assert writes(page, 74)[-1] == [74, 122, 0, 0]
-    reply(page, [89, 0, 1, 64, 128, 187, 0, 0])  # 48,000 samples
-    page.click("#cue-list button")
-    assert writes(page, 76)[-1] == [76, 232, 3, 0, 0]
-    page.click('[data-bars="1"]')
-    assert writes(page, 76)[-1] == [76, 208, 7, 0, 0]
-    page.evaluate("__midiMock.sendTrackEvent('recordings','B.wav')")
-    assert page.is_disabled('[data-bars="1"]')
-    assert page.locator('#cue-list button').count() == 0
 
 
 def test_original_download_and_native_channel(page):

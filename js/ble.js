@@ -58,13 +58,6 @@ export async function sendSysex(sysex, label, beforeSend) {
 let writes = Promise.resolve();
 const pending = new Map();
 
-export function requestControl(...args) {
-    if (!document.getElementById('controls-firmware').checked) {
-        throw new Error('Controls firmware commands are disabled');
-    }
-    return requestReply(...args);
-}
-
 // register the transaction before sendSysex because a USB sender can reply synchronously.
 export function requestReply(payload, label, matches, timeout = 3500, followup = null) {
     const port = state.characteristic;
@@ -295,7 +288,6 @@ function applyTrackEvent(evt) {
     elements.tp7Duration.textContent = state.tp7FileDuration > 0 ? formatTime(state.tp7FileDuration) : '--:--';
     updateTrackMeta();
 
-    state.tp7Mode = evt.folder.split('/')[0];
     state.pathBytes = evt.pathBytes.length ? evt.pathBytes : null;
     const recorder = state.recorderSerial ||
         (state.transport === 'ble' && state.bleDevice?.id ? 'ble:' + state.bleDevice.id : null) ||
@@ -535,7 +527,6 @@ export function onDisconnected(evt) {
     state.recorderSerial = null;
     state.selectionPending = false;
     writes = Promise.resolve();
-    state.controls = null;
     state.revision++;
     state.selection = null;
     state.resume = null;
@@ -558,7 +549,6 @@ export function onDisconnected(evt) {
     // Keep track section, metadata, and filename visible if we have transferred audio
     if (!state.transferredSamples) {
         elements.trackSection.classList.add('hidden');
-        state.tp7Mode = null;
         state.tp7SampleRate = 0;
         state.tp7NumFrames = 0;
         state.tp7NumTracks = 0;
@@ -666,10 +656,6 @@ export function updateButtonStates() {
     for (const btn of [elements.tp7PlayBtn, elements.tp7StopBtn]) btn.disabled = !canPlay;
     for (const btn of [elements.tp7Seek,
                        ...document.querySelectorAll('[data-jump]')]) btn.disabled = !canPlay || (online && !state.pathBytes);
-    const extension = document.getElementById('controls-firmware');
-    extension.disabled = state.selectionPending;
-    for (const btn of [elements.tp7PrevBtn, elements.tp7NextBtn,
-                       ...document.querySelectorAll('[data-remote]')]) btn.disabled = !browse || state.batching || !extension.checked;
     if (elements.transcribeAllBtn && !state.batching) elements.transcribeAllBtn.disabled = !browse || !!state.transcribing;
     elements.transferBtn.disabled = !browse || !state.pathBytes || state.batching || state.transcribing;
     elements.transcribeBtn.disabled = locked || state.batching || !state.transferredSamples || !!state.transcribing;

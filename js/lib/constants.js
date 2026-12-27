@@ -80,7 +80,9 @@ export const CMD = {
 export const PKT = {
     MIDI: 0x01,
     DATA_FIRST: 0x02,
-    DATA_CONT: 0x03
+    DATA_CONT: 0x03,
+    /** The OS tags the final piece of a block separately */
+    DATA_LAST: 0x04
 };
 
 /**

@@ -51,14 +51,20 @@ export function previewStream(range, retained = []) {
                 return;
             }
             if (evt.type === 'data_first') {
+                // Raise the precise gap or format error for a block that never aligned.
+                if (fragment?.length >= BLOCK_BYTES) accept(fragment.slice(-BLOCK_BYTES));
                 if (fragment) throw new Error('Incomplete Bluetooth block');
                 fragment = [];
             }
             if (!fragment) throw new Error('Missing first Bluetooth fragment');
-            if (fragment.length + evt.payload.length > BLOCK_BYTES) throw new Error('Oversize Bluetooth block');
+            if (fragment.length + evt.payload.length > BLOCK_BYTES + 2) throw new Error('Oversize Bluetooth block');
             for (const b of evt.payload) fragment.push(b);
-            if (fragment.length === BLOCK_BYTES) {
-                accept(fragment);
+            // The OS hands the radio `sequence 47 offset block`. What the radio strips is
+            // unverified on hardware, so accept the block once the tail lines up.
+            const extra = fragment.length - BLOCK_BYTES;
+            if (extra >= 0 && fragment[extra + 6] <= 88 &&
+                readUint32LE(fragment, extra) === range.start * 1000 + parts.length * 250) {
+                accept(fragment.slice(extra));
                 fragment = null;
             }
         },

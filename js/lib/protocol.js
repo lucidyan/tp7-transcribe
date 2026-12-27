@@ -20,7 +20,7 @@ export function parsePacket(data) {
     if (pktType === PKT.DATA_FIRST) {
         return { type: 'data_first', payload };
     }
-    if (pktType === PKT.DATA_CONT) {
+    if (pktType === PKT.DATA_CONT || pktType === PKT.DATA_LAST) {
         return { type: 'data_cont', payload };
     }
     if (pktType === PKT.MIDI) {
@@ -68,42 +68,6 @@ function parseMidiPacket(data) {
 
 function productEvent(bytes) {
     const command = bytes[0];
-    if (command >= 0x56 && command <= 0x59) {
-        if (command === 0x58 && bytes.length === 44) {
-            const free = readUint32LE(bytes, 4);
-            const clusters = readUint32LE(bytes, 8) - 2;
-            const sectors = bytes[12] | (bytes[13] << 8);
-            const valid = bytes[3] > 0 && bytes[3] <= 3 && free <= clusters &&
-                sectors > 0 && sectors <= 128 && (sectors & (sectors-1)) === 0;
-            return { type: 'device_info', key: bytes[1],
-                battery: bytes[2] <= 100 ? bytes[2] : null,
-                freeBytes: valid ? free * sectors * 512 : null,
-                loop: bytes[14], cues: bytes[15], loopFrame: readUint32LE(bytes, 16),
-                tempo: readUint32LE(bytes, 20), inputs: readUint32LE(bytes, 24),
-                playMode: bytes[28], memo: bytes[29], rate: bytes[30], bpm: bytes[31] + 40,
-                modes: bytes.slice(32,35), gains: bytes.slice(35,38),
-                through: bytes[38], compression: bytes[39],
-                recording: !!bytes[40], armed: !!bytes[41], playing: !!bytes[42], midi: bytes[43] };
-        }
-        if (command === 0x59 && bytes.length === 8 && bytes[1] < bytes[2] && bytes[2] <= 128) {
-            return { type: 'cue_point', index: bytes[1], count: bytes[2],
-                note: bytes[3] < 128 ? bytes[3] : null, frame: readUint32LE(bytes, 4) };
-        }
-        if (command === 0x56 && bytes.length === 28) {
-            return { type: 'control_status', op: bytes[1], result: bytes[2],
-                mode: ['library','recordings','memo'][bytes[3]], selected: !!bytes[4],
-                playing: !!bytes[5], recording: !!bytes[6], armed: !!bytes[7],
-                index: readUint32LE(bytes, 8), count: readUint32LE(bytes, 12),
-                mutes: bytes.slice(16, 22), levels: bytes.slice(22, 28) };
-        }
-        if (command === 0x57 && bytes.length >= 10) {
-            const path = decodePath(bytes.slice(8));
-            if (!path || path.length !== 2) return null;
-            return { type: 'catalogue_entry', index: bytes[1] | (bytes[2] << 8),
-                kind: bytes[3], stamp: readUint32LE(bytes, 4), filename: path[0], folder: path[1] };
-        }
-        return null;
-    }
     if (command === CMD.TRACK_EVENT) return trackEvent(bytes);
     if (command === CMD.AUDIO_DATA) return { type: 'audio_block', payload: Uint8Array.from(bytes.slice(1)) };
     if (command === CMD.AUDIO_COMPLETE && bytes.length <= 2) {

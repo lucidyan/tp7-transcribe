@@ -10,8 +10,6 @@ import { updateButtonStates, connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp
 import { connectUsb } from './usb-midi.js';
 import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer, initTransfer } from './transfer.js';
-import { initRecorder } from './recorder.js';
-import { initNavigation } from './navigation.js';
 import { initOriginal } from './original.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
@@ -48,8 +46,10 @@ function bindStaticEvents(providerSettingsController) {
 
     elements.tp7StopBtn.addEventListener('click', () => safeTransport(tp7Stop()));
     elements.deviceMuteBtn.addEventListener('click', () => safeTransport(tp7MuteDevice(!state.tp7DeviceMuted)));
-    initNavigation();
-    initRecorder();
+    document.querySelectorAll('[data-jump]').forEach(btn => {
+        btn.onclick = () => tp7SeekTo(state.tp7CurrentPosition + Number(btn.dataset.jump))
+            .catch(err => log(err.message, 'error'));
+    });
     initTransfer();
     initOriginal();
     updateButtonStates();

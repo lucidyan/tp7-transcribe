@@ -2,7 +2,7 @@
 
 Protocol notes for communicating with the Teenage Engineering TP-7 field recorder via Bluetooth Low Energy or USB MIDI SysEx.
 
-The base version is **1.1.11**. The transfer layout below comes from the local OS instructions and synthetic client tests. A device trace is still needed for Unicode, nonzero track and range requests, both transports and the final partial block. Controls 1.1.16 and 1.1.17 are experimental local builds.
+The base version is **1.1.11**. The transfer layout below comes from the local OS instructions and synthetic client tests. A device trace is still needed for Unicode, nonzero track and range requests, both transports and the final partial block.
 
 ---
 
@@ -79,6 +79,9 @@ Every BLE write starts with a 1-byte type prefix:
 | 0x01 | MIDI | SysEx command or response |
 | 0x02 | DATA_FIRST | First packet of audio data |
 | 0x03 | DATA_CONT | Continuation of audio data |
+| 0x04 | DATA_LAST | Final piece of an audio message, as tagged by the OS |
+
+The OS hands the radio chip `02 sequence 47 offset block`, then `03` pieces and a last piece tagged `04`. Which of the tag, sequence and `47` bytes reach the client is not confirmed by a device trace. The client therefore treats `04` as a continuation and accepts a block once its last 2,007 bytes carry the expected offset.
 
 ### BLE MIDI Framing
 
@@ -418,19 +421,3 @@ Verified byte-for-byte against the device's own native decoder (reference output
 > Common mistakes that corrupt the audio: reading the predictor little-endian,
 > decoding the low nibble first, treating the whole transfer as one continuous stream
 > (it is per-block), or feeding the 4-byte offset prefix into the decoder.
-
----
-
-## Local Controls firmware extensions
-
-The extension reuses four-byte decoded packets in the LOAD_FILE slot. Stock 1.1.11 rejects that length. A timeout means the selection or change is unconfirmed. No file change is inferred from a status response. Values in this table use hex.
-
-| Request | Meaning | Response |
-|---|---|---|
-| 4A 7D op 7E | 00/01 previous/next, 02/03 previous/next day or folder, 04/05 Library/Recordings, 06/07 pause/play, 08 return, 09 read | 56 status, 28 bytes |
-| 4A 7C lo hi | Entry by current folder index | 57, index, kind, stamp, terminated name and folder |
-| 4A 7B 00 00 | Read recorder and setting snapshot | 58, 44 bytes |
-| 4A 7B key value | Change one setting when stopped | 58 plus the key and actual state |
-| 4A 7A index 00 | Get a cue by zero-based index | 59, index, count, note or FF, 32-bit frame |
-
-The last three require build 1.1.17. Setting keys in hex are 01 for play mode, 15 for memo quality, 18 for recording rate, and 19 for default BPM minus 40. Applying several settings uses separate writes. If one fails, re-read the recorder to see which changes took effect. The client never writes settings during connect.
