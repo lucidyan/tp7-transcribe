@@ -9,48 +9,19 @@ import { updateButtonStates, resetPreviewAudio, requestReply, disconnect } from 
 
 const byId = id => document.getElementById(id);
 
-function plan(batch) {
-    const track = batch ? 0 : Number(byId('preview-track').value);
-    const start = batch ? 0 : byId('preview-start').valueAsNumber;
-    const duration = batch ? 0 : byId('preview-length').valueAsNumber;
-    if (!Number.isInteger(track) || track < 0 || track >= state.tp7NumTracks) throw new Error('Invalid track');
-    const range = previewRange(state.tp7SampleRate, state.tp7NumFrames, start, duration);
-    return { track, range, normalize: batch || byId('preview-normalize').checked,
-        key: JSON.stringify([state.revision, track, start, duration]) };
+// Always the first stereo pair, the whole take, normalized for speech recognition.
+function plan() {
+    return { track: 0, normalize: true, key: String(state.revision),
+        range: previewRange(state.tp7SampleRate, state.tp7NumFrames, 0, 0) };
 }
 
 export function initTransfer() {
-    const picker = byId('preview-track');
-    const hint = byId('preview-size');
-    function refresh() {
+    document.addEventListener('tp7-controls', () => {
         const busy = !!state.transfer;
-        for (const field of document.querySelectorAll('#preview-options input, #preview-options select')) {
-            field.disabled = busy;
-        }
         byId('cancel-transfer').hidden = !busy;
-        byId('resume-transfer').hidden = true;
-        if (!state.pathBytes) { hint.textContent = ''; return; }
-        try {
-            const { range, key } = plan(false);
-            hint.textContent = `${range.seconds} s · ${Math.ceil((44 + 2 * range.samples) / 1024)} KiB WAV` +
-                (range.tail ? ` · last ${Math.round(1000 * range.tail)} ms only in original` : '');
-            byId('resume-transfer').hidden = busy || state.resume?.key !== key ||
-                !state.sessionActive || state.tp7Recording || state.selectionPending;
-        } catch (e) {
-            hint.textContent = e.message;
-            elements.transferBtn.disabled = true;
-        }
-    }
-    document.addEventListener('tp7-controls', refresh);
-    document.addEventListener('tp7-selection', () => {
-        picker.replaceChildren();
-        for (let i = 0; i < Math.min(state.tp7NumTracks, 6); i++) {
-            picker.add(new Option('Track ' + (i + 1), String(i)));
-        }
-        byId('preview-start').value = 0;
-        byId('preview-length').value = 0;
+        byId('resume-transfer').hidden = busy || !state.pathBytes || state.resume?.key !== String(state.revision) ||
+            !state.sessionActive || state.tp7Recording || state.selectionPending;
     });
-    byId('preview-options').addEventListener('input', updateButtonStates);
     byId('cancel-transfer').onclick = cancelTransfer;
     byId('resume-transfer').onclick = () => runTransfer({ resume: true });
 }
@@ -147,7 +118,7 @@ export async function runTransfer({ batch = false, resume = false } = {}) {
         state.tp7Recording || state.transfer || state.transcribing || (state.batching && !batch)) return false;
     let job;
     try {
-        const options = plan(batch);
+        const options = plan();
         const saved = resume && state.resume?.key === options.key ? state.resume.parts : [];
         job = { ...options, connection: state.connectionGeneration, revision: state.revision, port: state.characteristic, path: [...state.pathBytes],
             filename: state.currentFilename, take: state.selectedTake, stream: previewStream(options.range, saved) };

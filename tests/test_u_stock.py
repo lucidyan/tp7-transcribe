@@ -63,20 +63,6 @@ def test_load_timeout_does_not_assume_success(page):
     assert page.is_enabled("#transfer-btn")
 
 
-def test_excerpt_track_and_offsets(page):
-    connect_usb(page)
-    page.evaluate("__midiMock.sendTrackEvent('recordings','данные.wav',48000,480000,2)")
-    page.select_option("#preview-track", "1")
-    page.fill("#preview-start", "2")
-    page.fill("#preview-length", "3")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete")
-    assert writes(page, 67) == [[67, 1, *b"recordings", 0, *"данные.wav".encode(), 0]]
-    assert writes(page, 70) == [[70, 2, 0, 0, 0, 3, 0, 0, 0]]
-    assert page.evaluate("async () => (await import('/js/state.js')).state.lastWavBlob.size") == 96044
-    assert page.is_disabled("#transcribe-btn")
-
-
 def partial(page):
     connect_usb(page)
     page.evaluate("__midiMock.sendTrackEvent('recordings','A.wav')")
@@ -118,32 +104,6 @@ def test_early_complete_is_an_error(page):
     wait_for_log(page, "Incomplete audio")
     assert page.is_disabled("#download-btn")
     assert page.is_disabled("#transcribe-btn")
-
-
-def test_original_download_and_native_channel(page):
-    import hashlib
-    import io
-    import struct
-    import wave
-    audio = io.BytesIO()
-    with wave.open(audio, 'wb') as wav:
-        wav.setparams((2, 2, 96000, 0, "NONE", ""))
-        wav.writeframes(struct.pack('<hh', -12345, 23456) * 1000)
-    data = audio.getvalue()
-    page.click('#original-options summary')
-    page.set_input_files('#original-file', {'name': 'Тест.wav', 'mimeType': 'audio/wav', 'buffer': data})
-    page.wait_for_function("hash => document.querySelector('#original-info').textContent.includes(hash)",
-                           arg=hashlib.sha256(data).hexdigest())
-    with page.expect_download() as original:
-        page.click('#original-save')
-    assert original.value.path().read_bytes() == data
-    page.select_option('#original-channels', '1')
-    with page.expect_download() as right:
-        page.click('#original-export')
-    with wave.open(str(right.value.path()), 'rb') as pcm:
-        assert (pcm.getnchannels(), pcm.getframerate()) == (1, 96000)
-        assert pcm.readframes(1000) == struct.pack('<h', 23456) * 1000
-    assert not page.evaluate("__midiMock.allWrites.length + __bleMock.allWrites.length")
 
 
 def test_session_only_accepts_matched_firmware_reply(page):

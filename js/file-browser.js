@@ -2,7 +2,7 @@
 // =======================
 
 import { getSeenFiles, loadTranscriptions, transcriptionPath, associateLegacy } from './storage.js';
-import { elements, log } from './ui.js';
+import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { tp7LoadFile, clearSelection, updateButtonStates } from './ble.js';
 import { displaySavedTranscription } from './transcribe.js';
@@ -82,6 +82,7 @@ export async function refreshFileList() {
         dateSpan.className = 'file-date';
         const prefix = filename.slice(activeFolder.length + 1, filename.lastIndexOf('/') + 1);
         dateSpan.textContent = prefix + parseDateFromFilename(filename);
+        if (data.duration > 0) dateSpan.textContent += ' (' + formatTime(data.duration) + ')';
 
         if (counts.get(filename) > 1) {
             const detail = data.key ? [

@@ -10,7 +10,6 @@ import { updateButtonStates, connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp
 import { connectUsb } from './usb-midi.js';
 import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer, initTransfer } from './transfer.js';
-import { initOriginal } from './original.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
 import { initTp7SeekController } from './tp7-seek-controller.js';
@@ -51,7 +50,6 @@ function bindStaticEvents(providerSettingsController) {
             .catch(err => log(err.message, 'error'));
     });
     initTransfer();
-    initOriginal();
     updateButtonStates();
 
     // Import/Export

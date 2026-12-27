@@ -5,8 +5,7 @@ Web app for transferring audio from [Teenage Engineering TP-7](https://teenage.e
 ## Transfer
 
 - Connect over Bluetooth or USB MIDI and wait for the active session. Disconnect before changing transport. The file list includes both saved transcripts and recordings seen in this session.
-- Transfer a speech preview at 16 kHz mono, choose the track, start, duration and normalization, or download the WAV directly. Excerpts are download only. Cancel and resume use complete seconds and require the same file and session.
-- Use **Original quality** to select a USB file via the system file picker or a copy obtained through MTP. Save original preserves all bytes. Integer PCM WAV also supports native-rate channel export. This mode works offline.
+- Transfer downloads the first track of the selected take as a 16 kHz mono speech preview. Download it as WAV or transcribe it. A cancelled transfer resumes from the last complete second within the same file and session.
 - See [protocol notes](docs/MIDI_SYSEX.md) for the stock 1.1.11 commands. Hardware validation is pending.
 
 ## The Problem

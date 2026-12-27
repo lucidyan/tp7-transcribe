@@ -116,33 +116,11 @@
             <!-- Transfer & Transcribe -->
             <div class="section">
                 <h2>Transfer & Transcribe</h2>
-                <div id="preview-options">
-                    <div>Speech preview · 16 kHz mono ADPCM → PCM WAV</div>
-                    <div class="remote-strip">
-                        <label>Source<select id="preview-track"><option value="0">Track 1</option></select></label>
-                        <label>Start (s)<input id="preview-start" type="number" min="0" step="1" value="0"></label>
-                        <label>Length (s)<input id="preview-length" type="number" min="0" step="1" value="0"></label>
-                        <label><input id="preview-normalize" type="checkbox" checked> Normalize</label>
-                    </div>
-                    <small>Length 0 goes to the end. Excerpts are download only.</small>
-                    <output id="preview-size"></output>
-                </div>
                 <div class="remote-strip">
                     <button id="download-btn" class="small-btn" disabled>&#8595; WAV</button>
                     <button id="cancel-transfer" hidden>Cancel transfer</button>
                     <button id="resume-transfer" hidden>Resume transfer</button>
                 </div>
-                <details id="original-options">
-                    <summary>Original quality · USB file copy</summary>
-                    <p>Use USB file access (MTP) to select the original or a local copy. Save original keeps all bytes. PCM export uses the start and length above at the source rate.</p>
-                    <input type="file" id="original-file" accept=".wav,.flac,.mp3,.aif,.aiff,.m4a">
-                    <output id="original-info"></output>
-                    <div class="remote-strip">
-                        <a id="original-save" hidden>Save original</a>
-                        <label>WAV channels<select id="original-channels" disabled></select></label>
-                        <button id="original-export" disabled>Export PCM</button>
-                    </div>
-                </details>
                 <div class="transfer-buttons">
                     <button id="transfer-btn" class="primary" disabled>Transfer</button>
                     <button id="transcribe-btn" class="primary" disabled>Transcribe</button>

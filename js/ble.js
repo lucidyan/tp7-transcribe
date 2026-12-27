@@ -640,7 +640,17 @@ function updateTrackMeta() {
     if (state.tp7SampleRate > 0) {
         parts.push(`${state.tp7SampleRate / 1000}kHz`);
     }
-    elements.trackMetaEl.textContent = parts.join(' · ');
+    let line = parts.join(' · ');
+    if (state.tp7NumFrames > 0 && state.tp7SampleRate > 0) {
+        const mb = bytes => (bytes / 2**20).toFixed(1) + ' MB';
+        // TRACK_EVENT has no bit depth. The recorder writes 24-bit, memos at 32 kHz are 16-bit.
+        const width = state.tp7SampleRate === 32000 ? 2 : 3;
+        const source = state.tp7NumFrames * state.tp7NumTracks * 2 * width;
+        const preview = state.tp7FileDuration * 32000;
+        line += `\nSource ${state.tp7SampleRate / 1000} kHz · ${width * 8}-bit · ≈ ${mb(source)}` +
+            ` → download 16 kHz mono · ${mb(preview)}`;
+    }
+    elements.trackMetaEl.textContent = line;
 }
 
 /**

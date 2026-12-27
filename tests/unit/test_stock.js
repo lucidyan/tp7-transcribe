@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cmd, fileTransferPath, loadFileArgs, midi7bitUnpack, requestAudioArgs, uint32ToLE, wrapMidiMessage } from '../../js/lib/midi.js';
 import { parsePacket } from '../../js/lib/protocol.js';
 import { previewRange, previewStream } from '../../js/lib/preview.js';
-import { readPcm, exportPcm } from '../../js/lib/pcm.js';
+import { transcribePieces } from '../../js/browser-asr.js';
 
 const packet = (command, args) => parsePacket(wrapMidiMessage(cmd(command, 0, args)));
 
@@ -82,31 +82,6 @@ test('reject missing first, middle, tail, malformed and duplicate blocks', () =>
     assert.throws(() => previewRange(48000,480000,9,2));
 });
 
-test('PCM exports preserve separate left and right, bit depth, range and source bytes', async () => {
-    for (const width of [2,3,4]) {
-        const fmt = { rate:48000, channels:2, frames:96000, stride:width*2, offset:0, width };
-        const data = new Uint8Array(fmt.frames*fmt.stride);
-        for (let i=0;i<data.length;i+=fmt.stride) {
-            data[i] = 42;
-            data.fill(255,i+width,i+fmt.stride);
-            data[i+width] = 214;
-        }
-        const source = new Blob([data]);
-        const stereo = await exportPcm(source, fmt, [0,1]);
-        const actual = await readPcm(stereo);
-        assert.deepEqual(actual,{...fmt, offset:44});
-        assert.deepEqual(new Uint8Array(await stereo.slice(44).arrayBuffer()),data);
-        for (const [which,expected] of [[0,42],[1,214]]) {
-            const side = await exportPcm(stereo, actual, [which], false, 1, 1);
-            assert.equal((await readPcm(side)).frames, 48000);
-            assert.equal(new Uint8Array(await side.slice(44,45).arrayBuffer())[0], expected);
-        }
-        const mix = await exportPcm(stereo, actual, [0,1], true);
-        assert.ok(new Uint8Array(await mix.slice(44).arrayBuffer()).every(v=>v===0));
-        await assert.rejects(readPcm(stereo.slice(0,-1)),/Truncated/);
-    }
-});
-
 test('embedded status bytes cannot report a successful session', () => {
     const frame = cmd(0x40, 1, [127, 0, 0x42, 1]);
     assert.equal(parsePacket(wrapMidiMessage(frame)), null);
@@ -116,3 +91,17 @@ test('embedded status bytes cannot report a successful session', () => {
     assert.equal(parsePacket(wrapMidiMessage(cmd(0x42, 1, [1]).slice(0,-1))), null);
 });
 
+
+test('in-browser recognition times each piece and skips silence', async () => {
+    const samples = new Int16Array(16000 * 70);
+    samples.fill(8000, 0, 16000 * 25);          // speech, then 20 s of silence, then speech
+    samples.fill(8000, 16000 * 45);
+    const heard = [];
+    const result = await transcribePieces(samples, async piece => { heard.push(piece.length); return ' text '; });
+    assert.equal(heard.reduce((a, b) => a + b, 0) <= samples.length, true);
+    assert.equal(result.segments[0].start, 0);
+    assert.equal(result.segments.at(-1).end, 70);
+    assert.ok(result.segments.every((s, i, all) => s.end > s.start && s.end <= 70 && (!i || s.start >= all[i-1].end)));
+    assert.equal(result.text, result.segments.map(() => 'text').join(' '));
+    assert.deepEqual(await transcribePieces(new Int16Array(16000), async () => 'ghost'), { text: '', segments: [] });
+});

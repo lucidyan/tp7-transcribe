@@ -257,6 +257,7 @@ button.primary:active:not(:disabled) {
     color: var(--text-dim);
     font-size: 0.75rem;
     margin-top: 4px;
+    white-space: pre-line;
 }
 
 .device-info {
@@ -1036,7 +1037,7 @@ footer {
     flex-wrap: wrap;
     margin-block: 8px;
 }
-.remote-strip button, #original-save {
+.remote-strip button {
     background: var(--surface-hover);
     color: var(--text);
     font: inherit;
@@ -1044,8 +1045,8 @@ footer {
     border-radius: 6px;
     border: 1px solid var(--border);
 }
-.remote-strip [hidden], #original-save[hidden] { display: none; }
-.remote-strip label, #preview-options small, #original-info, #preview-size {
+.remote-strip [hidden] { display: none; }
+.remote-strip label {
     color: var(--text-dim);
     display: block;
     font-size: 0.83rem;
@@ -1060,7 +1061,4 @@ footer {
     border: 1px solid var(--border);
     border-radius: 4px;
 }
-#original-options summary { cursor: pointer; }
-#original-options { margin: 12px 0; }
-#original-options p { font-size: .85rem; margin: 8px 0; }
 .remote-strip button:enabled:hover { border-color: var(--accent); }

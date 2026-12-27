@@ -8,7 +8,7 @@ export const BLOCK_SAMPLES = ADPCM.SAMPLE_RATE / 4;
 const BLOCK_BYTES = 7 + BLOCK_SAMPLES / 2;
 
 export function previewRange(rate, frames, start, duration) {
-    if (![32000, 48000, 96000].includes(rate)) throw new Error('Unsupported preview rate. Use the original file.');
+    if (![32000, 48000, 96000].includes(rate)) throw new Error('Unsupported preview rate');
     if (![frames, start, duration].every(v => Number.isSafeInteger(v) && v >= 0) ||
         start * rate >= frames || duration * rate > 0xffffffff || frames > 0xffffffff) {
         throw new Error('Invalid preview range');
