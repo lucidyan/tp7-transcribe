@@ -38,19 +38,51 @@ export async function loadTranscriptions() {
     }
 }
 
-export function saveTranscription(filename, data) {
+const TAKE_PREFIX = 'tp7-take-v1:';
+
+function takeKey(take) {
+    return TAKE_PREFIX + JSON.stringify([
+        take.recorder, take.filename, take.sampleRate, take.numFrames, take.numTracks, take.recordedTime
+    ]);
+}
+
+export function describeTake(evt, recorder) {
+    const take = {
+        filename: evt.folder + '/' + evt.filename, recorder, recordedTime: Array.from(evt.dateBytes),
+        date: evt.date.toISOString(), duration: evt.duration, sampleRate: evt.sampleRate,
+        numFrames: evt.numFrames, numTracks: evt.numTracks
+    };
+    return { ...take, key: takeKey(take) };
+}
+
+export function transcriptionPath(key, data) {
+    return key.startsWith(TAKE_PREFIX) ? data.filename : key;
+}
+
+// Preserve a path-only record as history. Linking it never replaces a take-specific transcript.
+export function associateLegacy(take) {
     return withStorageLock(async () => {
         const all = await loadTranscriptions();
-        all[filename] = data;
+        if (!all[take.filename]?.text || all[take.key]?.text) return null;
+        all[take.key] = { ...all[take.filename], ...take };
+        localStorage.setItem(STORAGE_KEY, await encrypt(JSON.stringify(all), PASSPHRASE));
+        return all[take.key];
+    });
+}
+
+export function saveTranscription(key, data) {
+    return withStorageLock(async () => {
+        const all = await loadTranscriptions();
+        all[key] = data;
         const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
         localStorage.setItem(STORAGE_KEY, encrypted);
     });
 }
 
-export function deleteTranscription(filename) {
+export function deleteTranscription(key) {
     return withStorageLock(async () => {
         const all = await loadTranscriptions();
-        delete all[filename];
+        delete all[key];
         const encrypted = await encrypt(JSON.stringify(all), PASSPHRASE);
         localStorage.setItem(STORAGE_KEY, encrypted);
     });
@@ -101,6 +133,8 @@ export function importTranscriptions(imported, decisions) {
         for (const key of keys) {
             const entry = imported[key];
             if (!isPlainObject(entry) || typeof entry.text !== 'string'
+                || (key.startsWith(TAKE_PREFIX) && (typeof entry.filename !== 'string'
+                    || !Array.isArray(entry.recordedTime) || entry.key !== key || takeKey(entry) !== key))
                 || (entry.words != null && !isValidWordArray(entry.words))
                 || (entry.timelineWords != null && !isValidWordArray(entry.timelineWords))) {
                 invalid++;

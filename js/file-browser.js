@@ -1,10 +1,10 @@
 // File Browser Controller
 // =======================
 
-import { loadTranscriptions } from './storage.js';
+import { getSeenFiles, loadTranscriptions, transcriptionPath, associateLegacy } from './storage.js';
 import { elements, log } from './ui.js';
 import { state } from './state.js';
-import { tp7LoadFile } from './ble.js';
+import { tp7LoadFile, clearSelection, updateButtonStates } from './ble.js';
 import { displaySavedTranscription } from './transcribe.js';
 
 let activeFolder = 'recordings';
@@ -49,9 +49,19 @@ export async function refreshFileList() {
     if (!elements.fileList) return;
 
     const transcriptions = await loadTranscriptions();
-    const entries = Object.entries(transcriptions)
-        .filter(([key, data]) => key.startsWith(activeFolder + '/') && data.text)
-        .sort(([a], [b]) => b.localeCompare(a)); // newest first
+    const sources = new Map();
+    for (const [filename, seen] of getSeenFiles()) {
+        sources.set(seen.key || filename, { filename, data: seen });
+    }
+    for (const [key, data] of Object.entries(transcriptions)) {
+        sources.set(key, { filename: transcriptionPath(key, data), data });
+    }
+    const entries = [...sources.entries()]
+        .filter(([, {filename, data}]) => filename?.startsWith(activeFolder + '/') && (data.text || state.sessionActive))
+        .sort(([, a], [, b]) => b.filename.localeCompare(a.filename) ||
+            String(b.data.date || '').localeCompare(String(a.data.date || '')));
+    const counts = new Map();
+    for (const [, {filename}] of entries) counts.set(filename, (counts.get(filename) || 0) + 1);
 
     elements.fileList.innerHTML = '';
 
@@ -63,18 +73,48 @@ export async function refreshFileList() {
     // Show browser section if we have files
     elements.browserSection.classList.remove('hidden');
 
-    entries.forEach(([filename, data]) => {
+    entries.forEach(([key, { filename, data }]) => {
         const item = document.createElement('div');
         item.className = 'file-item';
-        if (filename === state.currentFilename) item.classList.add('active');
+        if (key === (state.transcriptKey || state.selection)) item.classList.add('active');
 
         const dateSpan = document.createElement('span');
         dateSpan.className = 'file-date';
-        dateSpan.textContent = parseDateFromFilename(filename);
+        const prefix = filename.slice(activeFolder.length + 1, filename.lastIndexOf('/') + 1);
+        dateSpan.textContent = prefix + parseDateFromFilename(filename);
 
+        if (counts.get(filename) > 1) {
+            const detail = data.key ? [
+                data.date && new Date(data.date).toLocaleString(), data.numFrames + ' frames',
+                data.sampleRate + ' Hz', data.numTracks + ' tracks', data.recorder
+            ].filter(Boolean).join(' · ') : 'Earlier record, path only';
+            dateSpan.textContent += ' · ' + detail;
+        }
         item.appendChild(dateSpan);
 
-        item.addEventListener('click', (e) => handleFileClick(e, filename, data));
+        const take = state.selectedTake;
+        if (data.text && key === filename && take?.filename === filename &&
+            state.selection === take.key && !transcriptions[take.key]?.text) {
+            const link = document.createElement('button');
+            link.className = 'small-btn';
+            link.textContent = 'Use for this take';
+            link.onclick = async event => {
+                event.stopPropagation();
+                if (state.selection !== take.key || state.selectionPending || state.batching) return;
+                try {
+                    const linked = await associateLegacy(take);
+                    if (linked && state.selection === take.key) {
+                        displaySavedTranscription(linked, take.key);
+                        log('Linked saved transcription to ' + filename);
+                    }
+                    await refreshFileList();
+                } catch (err) {
+                    log('Could not link transcription: ' + err.message, 'error');
+                }
+            };
+            item.appendChild(link);
+        }
+        item.addEventListener('click', (e) => handleFileClick(e, key, filename, data));
         elements.fileList.appendChild(item);
     });
 }
@@ -82,31 +122,32 @@ export async function refreshFileList() {
 /**
  * Handle click on a file in the browser
  */
-function handleFileClick(e, filename, data) {
-    const parts = filename.split('/');
-    const folder = parts[0];
-    const file = parts.slice(1).join('/');
-
-    // Highlight active item
-    elements.fileList.querySelectorAll('.file-item').forEach(el => el.classList.remove('active'));
-    e.currentTarget.classList.add('active');
-
+function handleFileClick(e, key, filename, data) {
+    const slash = filename.lastIndexOf('/');
+    if (state.batching) return;
     if (state.characteristic) {
-        // Connected: load file on device — don't pre-set currentFilename here;
-        // let TRACK_EVENT own it so resetTrackState fires and clears stale audio.
-        tp7LoadFile(folder, file);
-        log(`Loading ${filename} on TP-7`);
-        if (data.text) {
-            displaySavedTranscription(data);
+        if (state.currentFilename === filename && state.selection && !state.selectionPending &&
+            (key === state.selection || (key === data.key && data.text))) {
+            // Several saved takes can share the device's current path. Select the text independently.
+            displaySavedTranscription(data, key);
+            elements.fileList.querySelector('.active')?.classList.remove('active');
+            e.currentTarget.classList.add('active');
+            if (key !== state.selection) log('Showing an earlier transcript. The recorder remains on its current take.');
+            return;
         }
-    } else if (data.text) {
+        // Only a matching TRACK_EVENT updates selection and transcript.
+        tp7LoadFile(filename.slice(0, slash), filename.slice(slash + 1));
+        return;
+    }
+    if (data.text) {
+        elements.fileList.querySelectorAll('.file-item').forEach(el => el.classList.remove('active'));
+        e.currentTarget.classList.add('active');
         // Disconnected with transcription: clear stale audio state so Transcribe
         // can't attribute old audio to this file.
-        state.transferredSamples = null;
-        state.transferredFilename = null;
-        state.lastWavBlob = null;
+        clearSelection();
+        updateButtonStates();
         state.currentFilename = filename;
-        displaySavedTranscription(data);
+        displaySavedTranscription(data, key);
         log(`Showing saved transcription for ${filename}`);
     } else {
         log(`${filename}: no transcription available`, 'error');

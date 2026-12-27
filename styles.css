@@ -274,6 +274,10 @@ button.primary:active:not(:disabled) {
     line-height: 1.25;
 }
 
+.legal-footer a {
+    color: inherit;
+}
+
 /* TP-7 Player */
 .tp7-player {
     margin-top: 16px;
@@ -1018,3 +1022,50 @@ footer {
     color: var(--text-dim);
     font-size: 0.8rem;
 }
+
+.remote-strip {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-block: 8px;
+}
+.remote-strip button, #device-files button, #original-save {
+    background: var(--surface-hover);
+    color: var(--text);
+    font: inherit;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+}
+.remote-strip [hidden], #original-save[hidden] { display: none; }
+.remote-strip label, #preview-options small, .device-control output, #original-info, #preview-size {
+    color: var(--text-dim);
+    display: block;
+    font-size: 0.83rem;
+    overflow-wrap: anywhere;
+}
+.remote-strip input[type=number], .remote-strip select {
+    display: block;
+    width: 96px;
+    background: var(--bg);
+    color: var(--text);
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+.device-control summary, #original-options summary { cursor: pointer; }
+#original-options { margin: 12px 0; }
+#original-options p { font-size: .85rem; margin: 8px 0; }
+#device-files { display: grid; gap: 4px; max-height: 280px; overflow: auto; }
+#device-files button { overflow-wrap: anywhere; text-align: left; }
+.remote-strip button:enabled:hover, #device-files button:enabled:hover { border-color: var(--accent); }
+
+#recorder-info { white-space: pre-line; }
+#recorder-options[hidden] { display: none; }
+#recorder-options select { width: auto; }
+.device-control hr { margin: 12px 0; border: 0; border-top: 1px solid var(--border); }
+#cue-list { max-height: 180px; overflow-y: auto; }
+
+.controls-choice { display: block; padding: 8px 0; font-size: .85rem; }
+.device-control[hidden], [data-extension][hidden] { display: none; }

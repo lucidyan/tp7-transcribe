@@ -37,7 +37,13 @@
                         <button id="disconnect-btn" class="hidden">Disconnect</button>
                     </div>
                 </div>
+                <div class="button-group hidden" id="usb-port-picker">
+                    <label>USB MIDI input <select id="usb-input"></select></label>
+                    <label>USB MIDI output <select id="usb-output"></select></label>
+                </div>
             </div>
+
+            <label class="controls-choice"><input type="checkbox" id="controls-firmware" autocomplete="off"> Enable Controls firmware commands</label>
 
             <!-- File Browser -->
             <div id="browser-section" class="section hidden">
@@ -66,16 +72,22 @@
                 <!-- TP-7 Playback -->
                 <div class="tp7-player">
                     <div class="tp7-controls">
-                        <button id="tp7-prev-btn" class="transport-btn" disabled>⏮</button>
+                        <button hidden data-extension id="tp7-prev-btn" class="transport-btn" disabled>⏮</button>
                         <button id="tp7-play-btn" class="transport-btn">▶</button>
                         <button id="tp7-stop-btn" class="transport-btn">⏹</button>
-                        <button id="tp7-next-btn" class="transport-btn" disabled>⏭</button>
+                        <button hidden data-extension id="tp7-next-btn" class="transport-btn" disabled>⏭</button>
                         <button id="tp7-rec-btn" class="transport-btn rec-btn" disabled>⏺</button>
+                    </div>
+                    <div class="remote-strip">
+                        <button data-jump="-5" disabled>−5 s</button>
+                        <button data-jump="5" disabled>+5 s</button>
+                        <button hidden data-extension data-remote="2" disabled>Previous folder / day</button>
+                        <button hidden data-extension data-remote="3" disabled>Next folder / day</button>
                     </div>
                     <div class="tp7-timeline">
                         <div class="tp7-slider-container">
                             <div class="tp7-words" id="tp7-words"></div>
-                            <input type="range" id="tp7-seek" min="0" max="100" value="0" step="1">
+                            <input type="range" id="tp7-seek" min="0" max="100" value="0" step="any" aria-label="Seek in recording">
                         </div>
                         <div class="tp7-time">
                             <span id="tp7-current">0:00</span>
@@ -85,12 +97,41 @@
                 </div>
             </div>
 
+            <details class="section device-control" hidden>
+                <summary>Device files · Controls firmware</summary>
+                <div class="remote-strip">
+                    <button data-remote="4" disabled>Library</button>
+                    <button data-remote="5" disabled>Recordings</button>
+                    <button data-remote="9" disabled>Read state</button>
+                    <button data-remote="list" disabled>List current folder</button>
+                    <button id="stop-list" hidden>Cancel list</button>
+                </div>
+                <output id="remote-status" aria-live="polite">File navigation needs the TP-7 Controls patch.</output>
+                <div id="device-files"></div>
+                <hr>
+                <div class="remote-strip">
+                    <button id="read-info" disabled>Read recorder · 1.1.17</button>
+                    <button id="read-cues" disabled>List cues</button>
+                    <button data-bars="-1" disabled>Previous bar</button>
+                    <button data-bars="1" disabled>Next bar</button>
+                </div>
+                <output id="recorder-info" aria-live="polite">Read the current take and recorder settings before making changes.</output>
+                <div id="cue-list" class="remote-strip"></div>
+                <div class="remote-strip" id="recorder-options" hidden>
+                    <label>After file<select id="play-mode"><option>Stop</option><option>Resume</option><option>Repeat</option></select></label>
+                    <label>Memo<select id="memo-quality"><option>32 kHz · 16 bit</option><option>48 kHz · 24 bit</option></select></label>
+                    <label>Record rate<select id="record-rate"><option>48 kHz</option><option>96 kHz</option></select></label>
+                    <label>Default BPM<input id="record-tempo" type="number" min="40" max="200" step="1"></label>
+                    <button id="apply-recorder" disabled>Apply changed settings</button>
+                    <small>Stop playback and clear loops before applying. Read again after using the panel.</small>
+                </div>
+            </details>
+
             <!-- Transcription Result (right after track) -->
             <div id="result-section" class="section hidden">
                 <div class="result-header">
                     <h2>Transcription</h2>
                     <div class="result-actions">
-                        <button id="download-btn" class="small-btn" disabled>&#8595; WAV</button>
                         <div class="split-btn">
                             <button id="copy-btn" class="split-main">Copy</button>
                             <button id="copy-arrow" class="split-arrow">&#9662;</button>
@@ -108,6 +149,33 @@
             <!-- Transfer & Transcribe -->
             <div class="section">
                 <h2>Transfer & Transcribe</h2>
+                <div id="preview-options">
+                    <div>Speech preview · 16 kHz mono ADPCM → PCM WAV</div>
+                    <div class="remote-strip">
+                        <label>Source<select id="preview-track"><option value="0">Track 1</option></select></label>
+                        <label>Start (s)<input id="preview-start" type="number" min="0" step="1" value="0"></label>
+                        <label>Length (s)<input id="preview-length" type="number" min="0" step="1" value="0"></label>
+                        <label><input id="preview-normalize" type="checkbox" checked> Normalize</label>
+                    </div>
+                    <small>Length 0 goes to the end. Excerpts are download only.</small>
+                    <output id="preview-size"></output>
+                </div>
+                <div class="remote-strip">
+                    <button id="download-btn" class="small-btn" disabled>&#8595; WAV</button>
+                    <button id="cancel-transfer" hidden>Cancel transfer</button>
+                    <button id="resume-transfer" hidden>Resume transfer</button>
+                </div>
+                <details id="original-options">
+                    <summary>Original quality · USB file copy</summary>
+                    <p>Use USB file access (MTP) to select the original or a local copy. Save original keeps all bytes. PCM export uses the start and length above at the source rate.</p>
+                    <input type="file" id="original-file" accept=".wav,.flac,.mp3,.aif,.aiff,.m4a">
+                    <output id="original-info"></output>
+                    <div class="remote-strip">
+                        <a id="original-save" hidden>Save original</a>
+                        <label>WAV channels<select id="original-channels" disabled></select></label>
+                        <button id="original-export" disabled>Export PCM</button>
+                    </div>
+                </details>
                 <div class="transfer-buttons">
                     <button id="transfer-btn" class="primary" disabled>Transfer</button>
                     <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
@@ -242,6 +310,9 @@
             <div id="legal-footer" class="subfooter legal-footer">
                 <div class="legal-text">
                     Not affiliated with Teenage Engineering AB. "TP-7" is a product name used by Teenage Engineering AB. Use at your own risk.
+                </div>
+                <div class="legal-text">
+                    Need full remote control? Try <a href="https://lucidyan.github.io/tp7-midi" target="_blank" rel="noopener">TP7-MIDI</a>.
                 </div>
             </div>
         </div>

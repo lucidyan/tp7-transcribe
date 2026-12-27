@@ -129,3 +129,97 @@ def test_usb_sysex_denied_logs_error(page):
     wait_for_log(page, "USB MIDI access denied or SysEx unavailable", timeout=5000)
 
     assert "USB MIDI access denied or SysEx unavailable" in get_log_text(page)
+
+
+def add_two_recorders(page):
+    # Both have the same display name. Enumeration puts their outputs in reverse order.
+    page.evaluate("""() => {
+        const inputs = new Map(), outputs = new Map(), writes = [];
+        let delayed = false;
+        const queued = [];
+        function reply(port, request, bytes) {
+            const packed = [];
+            for (let i = 0; i < bytes.length; i += 7) {
+                packed.push(0, ...bytes.slice(i, i + 7));
+            }
+            port.onmidimessage?.({data: Uint8Array.from([
+                ...request.slice(0, 6), request[6] & 31 | 32, request[7], request[8], 0, ...packed, 247
+            ])});
+        }
+        for (const name of ['a', 'b']) {
+            inputs.set(name+'-in', { id:name+'-in', name:'TP-7 MIDI', state:'connected' });
+        }
+        for (const name of ['b', 'a']) {
+            outputs.set(name+'-out', { id:name+'-out', name:'TP-7 MIDI', state:'connected',
+                send(request) {
+                    const op = request[8] === 1 ? 1 : request[10];
+                    writes.push([name, op]);
+                    const input = inputs.get(name+'-in');
+                    if (op === 1) {
+                        const bytes = Array.from(new TextEncoder().encode('product:TP-7;'));
+                        if (delayed) queued.push((stale = false) => {
+                            const echo = [...request];
+                            if (stale) echo[7] ^= 1;
+                            reply(input, echo, bytes);
+                        });
+                        else reply(input, request, bytes);
+                    } else if (op === 64) {
+                        reply(input, request, [66,1]);
+                    }
+                }
+            });
+        }
+        const access = { inputs, outputs };
+        navigator.requestMIDIAccess = async () => access;
+        window.ports = { writes, inputs, outputs, access, queued,
+            set delay(value) { delayed = value; },
+            unplug(name) {
+                const port = inputs.get(name+'-in'); port.state = 'disconnected';
+                access.onstatechange({port});
+            }
+        };
+    }""")
+    page.select_option("#transport-select", "usb")
+    page.click("#connect-btn")
+    page.wait_for_selector("#usb-port-picker")
+    assert page.evaluate("ports.writes") == []
+
+
+def test_usb_pair_must_reply_on_selected_input(page):
+    add_two_recorders(page)
+    page.select_option("#usb-input", "a-in")
+    page.select_option("#usb-output", "b-out")
+    page.click("#connect-btn")
+    wait_for_log(page, "GREETING was not confirmed", timeout=6000)
+    assert page.evaluate("ports.writes") == [["b", 1]]
+    assert page.evaluate("ports.inputs.get('a-in').onmidimessage") is None
+
+    page.select_option("#usb-output", "a-out")
+    page.click("#connect-btn")
+    wait_for_log(page, "Connected to TP-7 MIDI (a-out)")
+    assert page.evaluate("ports.writes") == [["b", 1], ["a", 1], ["a", 64]]
+    page.click("#disconnect-btn")
+    assert page.evaluate("ports.writes.at(-1)") == ["a", 65]
+    assert page.evaluate("ports.inputs.get('a-in').onmidimessage") is None
+
+
+def test_usb_unplug_during_greeting_cannot_activate_old_pair(page):
+    add_two_recorders(page)
+    page.select_option("#usb-input", "b-in")
+    page.select_option("#usb-output", "b-out")
+    page.evaluate("ports.delay = true")
+    page.click("#connect-btn")
+    page.wait_for_function("ports.queued.length === 1")
+    assert page.evaluate("ports.writes") == [["b", 1]]
+    page.evaluate("ports.queued[0](true)")
+    assert page.evaluate("ports.writes") == [["b", 1]]
+    page.evaluate("ports.unplug('b')")
+    assert get_element_text(page, "#status-text") == "Disconnected"
+
+    page.select_option("#usb-output", "a-out")
+    page.evaluate("ports.delay = false")
+    page.click("#connect-btn")
+    wait_for_log(page, "Connected to TP-7 MIDI (a-out)")
+    page.evaluate("ports.queued[0]()")
+    assert page.evaluate("ports.writes") == [["b", 1], ["a", 1], ["a", 64]]
+    assert "a-out" in get_element_text(page, "#status-text")

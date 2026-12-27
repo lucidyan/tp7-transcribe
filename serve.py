@@ -60,6 +60,8 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
 class DevServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    # Chromium opens several parallel TLS connections for ES modules.
+    request_queue_size = 32
 
 
 server_address = (HOST, PORT)

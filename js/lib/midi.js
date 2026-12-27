@@ -73,7 +73,7 @@ export function uint32ToLE(val) {
 
 /**
  * Encode value as 7-bit LE (each byte uses only 7 bits, no MSB indicator)
- * Used for SET_POSITION where position is in ticks (500 ticks = 1 second)
+ * Legacy 7-bit integer helper. SET_POSITION uses group-packed milliseconds.
  * @param {number} val - Value to encode
  * @returns {number[]} 4 bytes with 7-bit encoding
  */
@@ -205,59 +205,46 @@ export function isSysexHeader(data, i) {
 
 // --- Request ID ---
 
-/** Request ID counter (14-bit, wraps at 0x3FFF) */
+/** Request ID counter (12-bit, wraps at 0xFFF) */
 let _rid = 0;
 
 /**
  * Get next request ID for SysEx commands
- * @returns {number} 14-bit request ID
+ * @returns {number} 12-bit request ID
  */
 export function nextRid() {
-    _rid = (_rid + 1) & 0x3FFF;
+    _rid = (_rid + 1) & 0xFFF;
     return _rid;
 }
 
-/**
- * Build REQUEST_AUDIO argument bytes
- * @param {number} track - Track number (0-5)
- * @param {number} [startSample=0] - First sample (LE32, 7-bit safe)
- * @param {number[]} [endSample] - Last sample as 4 bytes (default: all samples)
- * @returns {number[]} 9-byte argument array
- */
-export function requestAudioArgs(track, startSample = 0, endSample) {
-    const start = [
-        startSample & MIDI.DATA_MASK,
-        (startSample >> 7) & MIDI.DATA_MASK,
-        (startSample >> 14) & MIDI.DATA_MASK,
-        (startSample >> 21) & MIDI.DATA_MASK
-    ];
-    const end = endSample || [SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT, SYSEX.MAX_7BIT];
-    return [track, ...start, ...end];
+// OS 1.1.11 receives two uint32s and multiplies each by the source rate.
+// Zero duration requests the remainder of the recording.
+export function requestAudioArgs(startSeconds = 0, durationSeconds = 0) {
+    for (const n of [startSeconds, durationSeconds]) {
+        if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new RangeError('Invalid range in seconds');
+    }
+    return [...uint32ToLE(startSeconds), ...uint32ToLE(durationSeconds)];
 }
 
-/**
- * Build file transfer path argument (null-prefix + path bytes)
- * @param {number[]} pathBytes - File path bytes from TRACK_EVENT
- * @returns {number[]} Path argument with null separator prefix
- */
-export function fileTransferPath(pathBytes) {
-    return [0x00, ...pathBytes];
+export function fileTransferPath(pathBytes, track = 0) {
+    if (!Number.isInteger(track) || track < 0 || track > 5) throw new RangeError('Invalid stereo pair');
+    return [track, ...pathBytes];
 }
 
-/**
- * Build LOAD_FILE argument bytes from folder and filename strings
- * @param {string} folder - Folder name (e.g. "recordings", "library")
- * @param {string} filename - File name (e.g. "2026-02-05_174950_000.wav")
- * @returns {number[]} Null-terminated folder + filename bytes
- * @throws {Error} If the name encodes to bytes >= 0x80 (illegal inside SysEx)
- */
+// Return decoded bytes. Only cmd() is responsible for wire packing.
 export function loadFileArgs(folder, filename) {
     const enc = new TextEncoder();
-    const args = [...enc.encode(folder), 0x00, ...enc.encode(filename), 0x00];
-    if (args.some(b => b & MIDI.HIGH_BIT)) {
-        throw new Error(`File name "${folder}/${filename}" is not 7-bit ASCII and cannot be sent over MIDI SysEx`);
+    const parts = [folder, filename];
+    for (const [i, part] of parts.entries()) {
+        if (typeof part !== 'string' || !part || /[\x00-\x1f\x7f]/u.test(part) ||
+            new TextDecoder().decode(enc.encode(part)) !== part ||
+            enc.encode(part).length >= (i ? 128 : 256)) {
+            throw new Error('Invalid TP-7 folder or filename');
+        }
     }
-    return args;
+    if (filename.includes('/') || folder.split('/').some(p => !p || p === '.' || p === '..') ||
+        filename === '.' || filename === '..') throw new Error('Invalid TP-7 path');
+    return [...enc.encode(folder), 0, ...enc.encode(filename), 0];
 }
 
 /**
@@ -308,23 +295,13 @@ export function wrapMidiMessage(midi) {
  * @returns {Uint8Array} Complete SysEx message
  */
 export function cmd(cmdByte, rid, args = []) {
-    const msg = new Uint8Array(SYSEX.CMD_HEADER_SIZE + args.length + 1);
-    msg[0] = SYSEX.START;
-    msg[1] = SYSEX.MFG_1;
-    msg[2] = SYSEX.MFG_2;
-    msg[3] = SYSEX.MFG_3;
-    msg[4] = SYSEX.DEVICE;
-    msg[5] = SYSEX.PROTO_1;
-    msg[6] = SYSEX.PROTO_2;
-    msg[7] = rid & SYSEX.MAX_7BIT;
-    msg[8] = TE_CMD.PRODUCT_SPECIFIC;  // 0x7F - product specific wrapper
-    msg[9] = (rid >> 7) & SYSEX.MAX_7BIT;
-    msg[10] = cmdByte;
-    for (let i = 0; i < args.length; i++) {
-        msg[SYSEX.CMD_HEADER_SIZE + i] = args[i];
-    }
-    msg[msg.length - 1] = SYSEX.END;
-    return msg;
+    // The low five bits of byte 6 carry the upper request ID. Byte 9
+    // belongs to the first seven-byte group, including the opcode itself.
+    return new Uint8Array([
+        SYSEX.START, SYSEX.MFG_1, SYSEX.MFG_2, SYSEX.MFG_3, SYSEX.DEVICE,
+        SYSEX.PROTO_1, SYSEX.PROTO_2 | ((rid >>> 7) & 31), rid & 127,
+        TE_CMD.PRODUCT_SPECIFIC, ...midi7bitPack([cmdByte, ...args]), SYSEX.END
+    ]);
 }
 
 /**
@@ -344,7 +321,7 @@ export function cmdWithMsb(cmdByte, rid, msb, args = []) {
     msg[3] = SYSEX.MFG_3;
     msg[4] = SYSEX.DEVICE;
     msg[5] = SYSEX.PROTO_1;
-    msg[6] = SYSEX.PROTO_2;
+    msg[6] = SYSEX.PROTO_2 | ((rid >>> 7) & 31);
     msg[7] = rid & SYSEX.MAX_7BIT;
     msg[8] = TE_CMD.PRODUCT_SPECIFIC;  // 0x7F - product specific wrapper
     msg[9] = msb & SYSEX.MAX_7BIT;     // MSB indicator byte
@@ -371,10 +348,9 @@ export function greeting(rid) {
         SYSEX.MFG_3,
         SYSEX.DEVICE,
         SYSEX.PROTO_1,
-        SYSEX.PROTO_2,
+        SYSEX.PROTO_2 | ((rid >>> 7) & 31),
         rid & SYSEX.MAX_7BIT,
-        TE_CMD.GREETING,  // 0x01 - direct greeting (not 0x7F wrapped)
-        (rid >> 7) & SYSEX.MAX_7BIT,
+        TE_CMD.GREETING,  // Top-level command with an empty packed payload.
         SYSEX.END
     ]);
 }

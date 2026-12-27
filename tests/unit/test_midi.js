@@ -224,12 +224,17 @@ describe('loadFileArgs', () => {
         assert.ok(args.every(b => b < 0x80));
     });
 
-    it('throws on a non-ASCII filename (UTF-8 bytes >= 0x80 are illegal in SysEx)', () => {
-        assert.throws(() => loadFileArgs('recordings', 'café.wav'), /7-bit ASCII/);
+    it('preserves UTF-8 and exact normalization', () => {
+        const name = 'Пример 🎙.wav';
+        const raw = loadFileArgs('library/日本語', name);
+        assert.equal(new TextDecoder().decode(Uint8Array.from(raw)), 'library/日本語\0' + name + '\0');
+        assert.notDeepEqual(loadFileArgs('library', 'café'), loadFileArgs('library', 'cafe\u0301'));
     });
 
-    it('throws on a non-ASCII folder', () => {
-        assert.throws(() => loadFileArgs('récordings', 'a.wav'), /7-bit ASCII/);
+    it('rejects invalid boundaries and overlong fields', () => {
+        for (const name of ['a\0b', 'a/b', '\ud800', 'я'.repeat(64)]) {
+            assert.throws(() => loadFileArgs('library', name));
+        }
     });
 });
 

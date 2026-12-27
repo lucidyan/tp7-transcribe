@@ -3,7 +3,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePacket, parseTrackEvent, parsePositionEvent, parseGreetingResponse } from '../../js/lib/protocol.js';
+import { parsePacket } from '../../js/lib/protocol.js';
 import { CMD, PKT, TE_CMD, SYSEX, TRACK_EVT } from '../../js/lib/constants.js';
 import { midi7bitPack, encodeInlineMsbLE32, wrapMidiMessage } from '../../js/lib/midi.js';
 
@@ -115,16 +115,8 @@ function buildGreetingPacket(infoStr) {
     const rid = nextRid();
     const enc = new TextEncoder();
     const infoBytes = enc.encode(infoStr);
-    const sysex = new Uint8Array([
-        SYSEX.START, SYSEX.MFG_1, SYSEX.MFG_2, SYSEX.MFG_3,
-        SYSEX.DEVICE, SYSEX.PROTO_1, SYSEX.PROTO_2,
-        rid & SYSEX.MAX_7BIT,
-        TE_CMD.GREETING,
-        (rid >> 7) & SYSEX.MAX_7BIT,
-        0x00, // extra byte at GREETING_DATA_OFFSET
-        ...infoBytes,
-        SYSEX.END
-    ]);
+    const sysex = new Uint8Array([0xf0, 0, 0x20, 0x76, 0x19, 0x40,
+        0x20 | (rid >> 7 & 31), rid & 127, TE_CMD.GREETING, 0, ...midi7bitPack(infoBytes), 0xf7]);
     return frameMidi(sysex);
 }
 
@@ -336,13 +328,8 @@ describe('wrapMidiMessage — USB MIDI adapter', () => {
     });
 
     it('greeting response survives the USB wrap', () => {
-        // Info payload begins at SYSEX.GREETING_DATA_OFFSET (11) bytes after F0.
-        const sysex = new Uint8Array([
-            SYSEX.START, SYSEX.MFG_1, SYSEX.MFG_2, SYSEX.MFG_3, SYSEX.DEVICE,
-            SYSEX.PROTO_1, SYSEX.PROTO_2, 0x00, TE_CMD.GREETING, 0x00, 0x00,
-            ...[...'product:TP-7'].map(c => c.charCodeAt(0)),
-            SYSEX.END
-        ]);
+        const sysex = new Uint8Array([0xf0, 0, 0x20, 0x76, 0x19, 0x40, 0x20, 0,
+            TE_CMD.GREETING, 0, ...midi7bitPack(new TextEncoder().encode('product:TP-7')), 0xf7]);
         const evt = parsePacket(wrapMidiMessage(sysex));
         assert.equal(evt.type, 'greeting');
         assert.equal(evt.info.product, 'TP-7');
@@ -361,5 +348,26 @@ describe('wrapMidiMessage — USB MIDI adapter', () => {
         const evt = parsePacket(wrapMidiMessage(sysex));
         assert.equal(evt.type, 'audio_block');
         assert.deepEqual([...evt.payload], [10, 20, 200, 30, 0x80]);
+    });
+});
+
+describe('firmware reply envelopes', () => {
+    for (const wrap of [wrapMidiMessage, frameMidi]) {
+        it('parses the fixed session reply from the firmware encoder and a status-only refusal', () => {
+            const accepted = [0xf0,0,0x20,0x76,0x19,0x40,0x20,2,0x7f,0,0,0x42,1,0xf7];
+            const refused = [0xf0,0,0x20,0x76,0x19,0x40,0x21,2,0x7f,1,0xf7];
+            assert.deepEqual(parsePacket(wrap(accepted)), {
+                type: 'session_active', active: true, reply: true, rid: 2, outer: 127, status: 0
+            });
+            assert.deepEqual(parsePacket(wrap(refused)), {
+                type: 'ack', reply: true, rid: 130, outer: 127, status: 1
+            });
+        });
+    }
+    it('keeps an untagged recorder event separate from replies', () => {
+        const event = [0xf0,0,0x20,0x76,0x19,0x40,0x40,0,0x7f,0,0x4e,1,0xf7];
+        assert.deepEqual(parsePacket(wrapMidiMessage(event)), {
+            type: 'playback_state', playing: true, reply: false, rid: null, outer: 127, status: null
+        });
     });
 });

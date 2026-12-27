@@ -61,7 +61,7 @@ export function decodeAdpcmBlock(buf, start, out, outPos = 0) {
 }
 
 /** Remove DC offset, then scale to TARGET_RMS. Returns a new Int16Array. */
-function normalizeSamples(samples) {
+export function normalizeSamples(samples) {
     if (samples.length === 0) return samples;
     let sum = 0;
     for (let i = 0; i < samples.length; i++) sum += samples[i];
@@ -81,7 +81,8 @@ function normalizeSamples(samples) {
 }
 
 /**
- * Decode received TP-7 audio packets to normalized 16-bit PCM samples.
+ * Legacy sample-offset fixture decoder. For live TP-7 transfers use
+ * previewStream in preview.js, which checks millisecond offsets and length.
  *
  * Transport-agnostic. The device sends a sequence of logical AUDIO_DATA messages,
  * each one `[4-byte sample offset][independent ADPCM block]`. The block carries its

@@ -51,27 +51,22 @@ def test_batch_processes_files(batch_page):
 
 
 def test_batch_progress_counter(batch_page):
+    batch_page.evaluate("__fetchMock.setDelay(500)")
     batch_page.click("#transcribe-all-btn")
-    # Wait a moment to observe progress
-    batch_page.wait_for_timeout(1000)
-    text = get_element_text(batch_page, "#transcribe-all-btn")
-    assert "Stop" in text
-    # Wait for completion
+    for index in range(1, 4):
+        batch_page.get_by_role("button", name=f"Stop ({index}/3)", exact=True).wait_for()
     wait_for_log(batch_page, "Batch complete", timeout=60000)
 
 
 def test_batch_stop_button(batch_page):
     batch_page.click("#transcribe-all-btn")
-    batch_page.wait_for_timeout(500)
-    text = get_element_text(batch_page, "#transcribe-all-btn")
-    assert "Stop" in text
+    batch_page.get_by_role("button", name="Stop (1/3)", exact=True).wait_for()
     wait_for_log(batch_page, "Batch complete", timeout=60000)
 
 
 def test_batch_stop_mid(batch_page):
     batch_page.click("#transcribe-all-btn")
-    batch_page.wait_for_timeout(500)
-    batch_page.click("#transcribe-all-btn")  # Click Stop
+    batch_page.get_by_role("button", name="Stop (1/3)", exact=True).click()
     wait_for_log(batch_page, "Batch stopped", timeout=30000)
     log = get_log_text(batch_page)
     assert "Batch stopped" in log

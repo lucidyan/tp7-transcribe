@@ -11,7 +11,8 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-APP_URL = "https://localhost:8443"
+PORT = int(os.environ.get("PORT", "8443"))
+APP_URL = f"https://localhost:{PORT}"
 MOCK_DIR = pathlib.Path(__file__).resolve().parent / "mocks"
 
 
@@ -38,17 +39,17 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(scope="session")
 def server():
-    """Start serve.py and wait for port 8443."""
-    # Fail fast if something else already listens on 8443 — otherwise the
+    """Start serve.py and wait for the chosen port."""
+    # Fail fast if something else already listens on that port — otherwise the
     # readiness loop below would mistake a foreign process for our serve.py
     # and the whole suite would silently run against the wrong server.
     import socket
     probe = socket.socket()
     probe.settimeout(1)
     try:
-        if probe.connect_ex(("localhost", 8443)) == 0:
+        if probe.connect_ex(("localhost", PORT)) == 0:
             raise RuntimeError(
-                "Port 8443 is already in use — stop the process listening on it "
+                f"Port {PORT} is already in use — stop the process listening on it "
                 "(e.g. a manually started serve.py) before running the tests"
             )
     finally:
@@ -101,6 +102,7 @@ def _playwright(server):
 def browser_instance(_playwright):
     """Launch Chromium with self-signed cert flags."""
     browser = _playwright.chromium.launch(
+        executable_path=os.environ.get("TP7_CHROMIUM"),
         headless=not bool(os.environ.get("TP7_HEADED")),
         args=[
             "--ignore-certificate-errors",
@@ -132,6 +134,9 @@ def page(context):
     """Page with device/network/audio mocks injected, navigated to app."""
     pg = context.new_page()
 
+    problems = []
+    pg.on("pageerror", lambda exc: problems.append(str(exc)))
+    pg.on("requestfailed", lambda req: problems.append((req.url, req.failure)))
     # Inject mocks before any page JS runs
     pg.add_init_script(path=str(MOCK_DIR / "ble_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "midi_mock.js"))
@@ -140,11 +145,14 @@ def page(context):
 
     pg.goto(APP_URL, wait_until="networkidle")
 
-    # Wait for app to initialise
-    pg.wait_for_function(
-        "() => document.getElementById('log')?.textContent.includes('Ready')",
-        timeout=10000,
-    )
+    # Include failed module URLs and exceptions in setup failures.
+    try:
+        pg.wait_for_function(
+            "() => document.getElementById('log')?.textContent.includes('Ready')",
+            timeout=10000,
+        )
+    except Exception as exc:
+        raise AssertionError(f"App did not initialize. Browser errors {problems}") from exc
 
     yield pg
 

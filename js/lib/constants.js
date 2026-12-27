@@ -104,7 +104,7 @@ export const SYSEX = {
     MIN_MSG_SIZE: 10,
     /** Offset from F0 to device info payload in GREETING response */
     GREETING_DATA_OFFSET: 11,
-    /** Fixed header size before args in product-specific cmd: F0 MFG(3) DEV PROTO(2) RID 0x7F RID CMD = 11 */
+    /** Fixed header size before args in product-specific cmd: F0 MFG(3) DEV PROTO(2) RID 0x7F MSB CMD = 11 */
     CMD_HEADER_SIZE: 11
 };
 

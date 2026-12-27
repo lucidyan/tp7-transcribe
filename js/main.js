@@ -6,14 +6,17 @@
 
 import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
-import { connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
+import { updateButtonStates, connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
 import { connectUsb } from './usb-midi.js';
 import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
-import { runTransfer } from './transfer.js';
+import { runTransfer, initTransfer } from './transfer.js';
+import { initRecorder } from './recorder.js';
+import { initNavigation } from './navigation.js';
+import { initOriginal } from './original.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
 import { initTp7SeekController } from './tp7-seek-controller.js';
-import { loadTranscriptions, exportTranscriptions, importTranscriptions } from './storage.js';
+import { loadTranscriptions, exportTranscriptions, importTranscriptions, transcriptionPath } from './storage.js';
 import { initFileBrowser, refreshFileList } from './file-browser.js';
 import { startBatchTranscribe, stopBatchTranscribe, isBatchRunning } from './batch-transcribe.js';
 
@@ -45,8 +48,11 @@ function bindStaticEvents(providerSettingsController) {
 
     elements.tp7StopBtn.addEventListener('click', () => safeTransport(tp7Stop()));
     elements.deviceMuteBtn.addEventListener('click', () => safeTransport(tp7MuteDevice(!state.tp7DeviceMuted)));
-    elements.tp7PrevBtn.addEventListener('click', () => log('Prev track: Use TP-7 directly'));
-    elements.tp7NextBtn.addEventListener('click', () => log('Next track: Use TP-7 directly'));
+    initNavigation();
+    initRecorder();
+    initTransfer();
+    initOriginal();
+    updateButtonStates();
 
     // Import/Export
     elements.exportBtn.addEventListener('click', exportTranscriptions);
@@ -129,24 +135,34 @@ function bindStaticEvents(providerSettingsController) {
 
 function createTranscribeHandler(providerSettingsController) {
     return async function runTranscribe() {
-        if (!state.transferredSamples) {
+        if (!state.transferredSamples || !state.transferredTake) {
             log('Transfer audio first', 'error');
             return;
         }
 
         // Snapshot the transferred track now — the awaits below yield to track
         // changes, which null/replace these fields before display time.
+        const take = state.transferredTake;
         const samplesSnapshot = state.transferredSamples;
-        const filenameSnapshot = state.transferredFilename;
         const wavBlobSnapshot = state.lastWavBlob;
 
-        elements.transcribeBtn.disabled = true;
+        state.transcribing = true;
+        updateButtonStates();
 
         // Retranscribe warning
-        const transcriptions = await loadTranscriptions();
-        if (state.currentFilename && transcriptions[state.currentFilename]?.text) {
+        let transcriptions;
+        try {
+            transcriptions = await loadTranscriptions();
+        } catch (err) {
+            log('Cannot check saved transcript — ' + err.message, 'error');
+            state.transcribing = false;
+            updateButtonStates();
+            return;
+        }
+        if (transcriptions[take.key]?.text) {
             if (!confirm('This file already has a transcription. Overwrite?')) {
-                elements.transcribeBtn.disabled = false;
+                state.transcribing = false;
+                updateButtonStates();
                 return;
             }
         }
@@ -165,9 +181,9 @@ function createTranscribeHandler(providerSettingsController) {
             const providers = providerSettingsController.getProviders();
             // Keep the TP-7 session alive while the (long) API call runs
             startSessionKeepalive();
-            const result = await transcribe(wavBlobSnapshot, providers);
+            const result = await transcribe(wavBlobSnapshot, providers, take.key);
             if (result) {
-                await displayTranscription(result, samplesSnapshot, filenameSnapshot);
+                await displayTranscription(result, samplesSnapshot, take);
                 refreshFileList();
             }
         } catch (error) {
@@ -176,7 +192,8 @@ function createTranscribeHandler(providerSettingsController) {
             stopSessionKeepalive();
             clearInterval(timer);
             if (cancelBtn) cancelBtn.classList.add('hidden');
-            elements.transcribeBtn.disabled = false;
+            state.transcribing = false;
+            updateButtonStates();
             elements.transcribeBtn.textContent = 'Transcribe';
         }
     };
@@ -221,7 +238,7 @@ function showImportConflictModal(imported, existing, conflicts, newCount) {
         const exPreview = ex.text || '(empty)';
         const imPreview = im.text || '(empty)';
 
-        card.appendChild(createTextElement('div', 'conflict-header', filename.replace(/^recordings\//, '')));
+        card.appendChild(createTextElement('div', 'conflict-header', transcriptionPath(filename, ex).replace(/^recordings\//, '')));
 
         const sides = document.createElement('div');
         sides.className = 'conflict-sides';

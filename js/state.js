@@ -2,12 +2,6 @@
 // ==================
 
 /**
- * @typedef {Object} Packet
- * @property {number} type - Packet type
- * @property {Uint8Array} payload - Packet data
- */
-
-/**
  * @typedef {Object} Word
  * @property {string} text - Word text (ElevenLabs)
  * @property {string} [word] - Word text (OpenAI)
@@ -23,7 +17,8 @@
  *   characteristic: BluetoothRemoteGATTCharacteristic|MIDIOutput|null,
  *   usbInput: MIDIInput|null,
  *   usbOutput: MIDIOutput|null,
- *   packets: Packet[],
+ *   sessionActive: boolean,
+ *   revision: number,
  *   pathBytes: number[]|null,
  *   currentFilename: string|null,
  *   words: Word[],
@@ -54,7 +49,20 @@ export const state = {
     usbInput: null,
     usbOutput: null,
 
-    packets: [],
+    sessionActive: false,
+    connectionGeneration: 0,
+    selectionPending: false,
+    revision: 0,
+    transfer: null,
+    resume: null,
+    selection: null,
+    selectedTake: null,
+    transferredTake: null,
+    transcriptKey: null,
+    recorderSerial: null,
+    controls: null,
+    batching: false,
+    transcribing: false,
     pathBytes: null,
     currentFilename: null,
 
@@ -82,10 +90,3 @@ export const state = {
     transferredFilename: null,
     transferredSamples: null
 };
-
-/**
- * Reset packets for new transfer
- */
-export function resetPackets() {
-    state.packets = [];
-}

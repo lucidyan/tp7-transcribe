@@ -105,8 +105,8 @@ class TestWordSeekSlider:
 # ---------------------------------------------------------------------------
 
 class TestAutoLoadSaved:
-    def test_auto_loads_on_track_event(self, page):
-        """When TP-7 navigates to a file with saved transcription, it auto-displays."""
+    def test_legacy_requires_manual_link_then_restores(self, page):
+        """A name-only transcript is preserved. Only an explicit link enables auto-restore."""
         populate_transcriptions(page, {
             "recordings/2026-02-05_174950_000.wav": {
                 "text": "Previously transcribed text.",
@@ -124,13 +124,18 @@ class TestAutoLoadSaved:
         )
         connect_device(page)
         send_track_event(page)
-        # Wait for async loadTranscriptions
-        page.wait_for_timeout(500)
-        text = get_element_text(page, "#transcription")
-        assert "Previously transcribed" in text
+        link = page.get_by_role("button", name="Use for this take")
+        link.wait_for()
+        assert "Previously transcribed" not in get_element_text(page, "#transcription")
+        link.click()
+        wait_for_log(page, "Linked saved transcription")
+        send_track_event(page, filename="other.wav")
+        send_track_event(page)
+        wait_for_log(page, "Loaded saved transcription")
+        assert "Previously transcribed" in get_element_text(page, "#transcription")
 
-    def test_auto_load_shows_result_section(self, page):
-        """Auto-loaded transcription makes result section visible."""
+    def test_legacy_stays_hidden_until_linked(self, page):
+        """Conflicting old metadata cannot populate this take's timeline."""
         populate_transcriptions(page, {
             "recordings/2026-02-05_174950_000.wav": {
                 "text": "Some text.",
@@ -146,8 +151,8 @@ class TestAutoLoadSaved:
         )
         connect_device(page)
         send_track_event(page)
-        page.wait_for_timeout(500)
-        assert not has_class(page, "#result-section", "hidden")
+        page.get_by_role("button", name="Use for this take").wait_for()
+        assert has_class(page, "#result-section", "hidden")
 
     def test_no_auto_load_for_new_file(self, page):
         """No auto-load when navigating to a file without saved transcription."""
@@ -185,8 +190,8 @@ class TestFileBrowserHighlight:
         )
         assert active_count == 1
 
-    def test_click_file_shows_transcription_when_connected(self, page):
-        """Clicking a file in browser while connected shows saved transcription."""
+    def test_connected_history_row_waits_for_explicit_legacy_link(self, page):
+        """Loading a path from history alone cannot identify a legacy transcript."""
         populate_transcriptions(page, {
             "recordings/2026-02-05_174950_000.wav": {
                 "text": "Click to show.", "words": [], "date": None,
@@ -204,8 +209,10 @@ class TestFileBrowserHighlight:
         page.wait_for_timeout(300)
         page.click("#file-list .file-item")
         page.wait_for_timeout(500)
-        text = get_element_text(page, "#transcription")
-        assert "Click to show" in text
+        assert "Click to show" not in get_element_text(page, "#transcription")
+        page.get_by_role("button", name="Use for this take").click()
+        wait_for_log(page, "Linked saved transcription")
+        assert "Click to show" in get_element_text(page, "#transcription")
 
 
 # ---------------------------------------------------------------------------
@@ -894,3 +901,68 @@ class TestSrtFiltering:
             "() => { const b = document.getElementById('transcribe-btn'); return !b.disabled && b.textContent === 'Transcribe'; }",
             timeout=15000,
         )
+
+
+def test_same_path_preserves_late_transcript_and_history(page):
+    """A replacement WAV cannot inherit, overwrite or seek to the earlier take's words."""
+    connect_device(page)
+    send_track_event(page, filename="same.wav", num_frames=480000)
+    page.click("#transfer-btn")
+    wait_for_log(page, "Transfer complete", timeout=15000)
+    set_api_key(page)
+    page.evaluate("window.__fetchMock.setDelay(1200)")
+    page.click("#transcribe-btn")
+    wait_for_log(page, "Uploading audio")
+    send_track_event(page, filename="same.wav", num_frames=1440000)
+    wait_for_log(page, "Finished transcription for recordings/same.wav")
+    assert page.locator("#transcription .word, #tp7-words .tp7-word").count() == 0
+
+    # Use the normal display/save path on the replacement and inspect the disk records.
+    page.evaluate("""async () => {
+        const {state} = await import('/js/state.js');
+        const {displayTranscription} = await import('/js/transcribe.js');
+        await displayTranscription({text:'Take B', words:[{text:'B', start:1, end:2}]}, [], state.selectedTake);
+    }""")
+    saved = page.evaluate("async () => (await import('/js/storage.js')).loadTranscriptions()")
+    assert len(saved) == 2
+    versions = {entry["numFrames"]: entry for entry in saved.values()}
+    assert versions[1440000]["text"] == "Take B"
+    assert "Hello" in versions[480000]["text"]
+
+    # Keep a reference to B's word even after the page removes it.
+    page.evaluate("window.oldSpan = document.querySelector('#transcription .word')")
+    send_track_event(page, filename="same.wav", num_frames=480000)
+    page.get_by_text("Hello world", exact=True).first.wait_for()
+    page.evaluate("window.__bleMock.resetWrites(); window.oldSpan.click()")
+    assert not page.evaluate("window.__bleMock.allWrites.length")
+
+    # Export/import should preserve both versions and a path-only history record.
+    page.evaluate("""async (saved) => {
+        const store = await import('/js/storage.js');
+        for (const key of Object.keys(saved)) await store.deleteTranscription(key);
+        const legacy = {'recordings/same.wav': {text:'Legacy', words:[]}};
+        const result = await store.importTranscriptions({...saved,...legacy}, new Map());
+        if (result.added !== 3) throw new Error('Round-trip lost a transcript');
+    }""", saved)
+    send_track_event(page, filename="same.wav", num_frames=1440000)
+    page.get_by_text("B", exact=True).first.wait_for()
+    assert "Legacy" not in get_element_text(page, "#transcription")
+
+    # Browse A while the recorder stays on B. An unchanged selection event must
+    # leave A's history visible, with no word seeks or markers for B's transport.
+    history = page.locator("#file-list .file-item", has_text="480000 frames")
+    current = page.locator("#file-list .file-item", has_text="1440000 frames")
+    page.evaluate("window.__bleMock.resetWrites()")
+    history.click()
+    assert "Hello" in get_element_text(page, "#transcription")
+    assert history.evaluate("el => el.classList.contains('active')")
+    assert page.locator("#transcription .word, #tp7-words .tp7-word").count() == 0
+    send_track_event(page, filename="same.wav", num_frames=1440000)
+    page.evaluate("async () => (await import('/js/file-browser.js')).refreshFileList()")
+    assert "Hello" in get_element_text(page, "#transcription")
+    page.evaluate("window.oldSpan.click()")
+    assert not page.evaluate("window.__bleMock.allWrites.length")
+    current.click()
+    page.locator("#transcription .word").click()
+    wait_for_log(page, "Seek:")
+    assert "B" in get_element_text(page, "#transcription")

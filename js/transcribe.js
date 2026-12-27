@@ -40,7 +40,8 @@ function renderTimelineMarkers(items, duration) {
     });
 }
 
-function showTranscriptionError(message) {
+function showTranscriptionError(message, key) {
+    if (key && !showingTake(key)) return;
     elements.transcriptionEl.textContent = message;
     elements.transcriptionEl.style.color = 'var(--error-color, #e74c3c)';
     elements.resultSection.classList.remove('hidden');
@@ -86,9 +87,10 @@ export function parseAllowedEndpoint(endpoint) {
  * Transcribe audio using configured provider API
  * @param {Blob} wavBlob - WAV audio blob
  * @param {Providers} providers - Provider configurations
+ * @param {string} takeKey - Take that owns the supplied audio
  * @returns {Promise<TranscriptionResult|null>} Transcription result or null on error
  */
-export async function transcribe(wavBlob, providers) {
+export async function transcribe(wavBlob, providers, takeKey) {
     const providerId = elements.providerSelect.value;
 
     const endpoint = elements.endpointInput.value.trim();
@@ -163,7 +165,7 @@ export async function transcribe(wavBlob, providers) {
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
             log(`Server rejected after ${took}s — HTTP ${response.status}: ${errText.slice(0, 200)}`, 'error');
-            showTranscriptionError(`Transcription failed: HTTP ${response.status}`);
+            showTranscriptionError(`Transcription failed: HTTP ${response.status}`, takeKey);
             return null;
         }
 
@@ -189,14 +191,14 @@ export async function transcribe(wavBlob, providers) {
     } catch (err) {
         if (err.name === 'AbortError') {
             log('Transcription cancelled', 'error');
-            showTranscriptionError('Transcription cancelled');
+            showTranscriptionError('Transcription cancelled', takeKey);
             return null;
         }
         log(`${err.name}: ${err.message}`, 'error');
         if (err.message === 'Failed to fetch' || err.message === 'Load failed') {
             log('Network error - check internet/VPN', 'error');
         }
-        showTranscriptionError(`Transcription failed: ${err.message}`);
+        showTranscriptionError(`Transcription failed: ${err.message}`, takeKey);
         return null;
     } finally {
         // A settled request must not be abortable later (e.g. by batch Stop)
@@ -204,31 +206,68 @@ export async function transcribe(wavBlob, providers) {
     }
 }
 
-/**
- * Display transcription result in UI
- * @param {TranscriptionResult} result - Transcription result
- * @param {number[]|null} samples - PCM samples for duration calculation — the
- *   caller's snapshot from BEFORE awaiting transcribe(); a TRACK_EVENT during
- *   the request may have reset state.transferredSamples
- * @param {string} [filename] - Save key snapshot; falls back to state
- */
-export async function displayTranscription(result, samples, filename) {
-    state.transcriptionText = result?.text || '';
+// Selections can change while the provider is working or storage is encrypting.
+function showingTake(key) {
+    if (state.characteristic) {
+        return key === state.selection && (!state.transcriptKey || state.transcriptKey === key);
+    }
+    return key === (state.transferredTake?.key || state.transcriptKey);
+}
 
-    if (!state.transcriptionText) {
-        state.words = [];
-        state.timelineWords = [];
-        elements.transcriptionEl.textContent = 'No transcription available';
+function seekWord(key, seconds) {
+    if (key && showingTake(key) && (state.selection === key || state.transferredTake?.key === key)) {
+        onWordSeek?.(seconds);
+    }
+}
+
+export async function displayTranscription(result, samples, take) {
+    if (!take) return;
+    const { key, filename } = take;
+    const segments = Array.isArray(result?.segments) ? result.segments : [];
+    const words = Array.isArray(result?.words) ? result.words : [];
+    const spans = segments.length ? segments : words;
+    const provider = result?._provider;
+    if (!result?.text) {
+        if (showingTake(key)) {
+            state.transcriptionText = '';
+            state.words = [];
+            state.timelineWords = [];
+            elements.transcriptionEl.textContent = 'No transcription available';
+        }
         return;
     }
-
-    // Prefer segments (have punctuation), fall back to words
-    const segments = Array.isArray(result.segments) ? result.segments : [];
-    const words = Array.isArray(result.words) ? result.words : [];
+    // Save under the file the audio was actually transferred from — the device
+    // may have navigated elsewhere (currentFilename) since the transfer.
+    try {
+        await saveTranscription(key, {
+            text: result.text,
+            words: spans,
+            // Optional field: only persisted when word-level markers differ
+            // from words; displaySavedTranscription falls back to words.
+            timelineWords: words.length && segments.length ? words : undefined,
+            ...take,
+            transcribedAt: new Date().toISOString(),
+            provider: provider ? {
+                id: provider.id,
+                name: provider.name,
+                endpoint: provider.endpoint,
+                keyHeader: provider.keyHeader,
+                params: provider.params
+            } : null
+        });
+    } catch (err) {
+        log(`Failed to save transcription: ${err.message}`, 'error');
+    }
+    if (!showingTake(key)) {
+        log('Finished transcription for ' + filename);
+        return;
+    }
+    state.transcriptKey = key;
+    state.transcriptionText = result.text;
 
     // Segments drive the text spans (punctuation); word-level timestamps, when
     // present, drive the timeline markers for density.
-    state.words = segments.length > 0 ? segments : words;
+    state.words = spans;
     state.timelineWords = words.length > 0 ? words : state.words;
     // Without samples, skip duration-dependent parts (markers) instead of crashing.
     const duration = samples ? samples.length / ADPCM.SAMPLE_RATE : 0;
@@ -243,7 +282,7 @@ export async function displayTranscription(result, samples, filename) {
             span.dataset.index = i;
             span.dataset.start = seg.start;
             span.addEventListener('click', () => {
-                if (onWordSeek) onWordSeek(seg.start);
+                seekWord(key, seg.start);
             });
             elements.transcriptionEl.appendChild(span);
         });
@@ -258,7 +297,7 @@ export async function displayTranscription(result, samples, filename) {
             span.dataset.index = i;
             span.dataset.start = word.start;
             span.addEventListener('click', () => {
-                if (onWordSeek) onWordSeek(word.start);
+                seekWord(key, word.start);
             });
             elements.transcriptionEl.appendChild(span);
         });
@@ -273,38 +312,8 @@ export async function displayTranscription(result, samples, filename) {
     elements.resultSection.classList.remove('hidden');
 
     // Show provider info
-    const provider = result._provider;
     if (provider) {
         updateProviderMeta(provider);
-    }
-
-    // Save under the file the audio was actually transferred from — the device
-    // may have navigated elsewhere (currentFilename) since the transfer.
-    const saveKey = filename || state.transferredFilename || state.currentFilename;
-    if (saveKey) {
-        try {
-            await saveTranscription(saveKey, {
-                text: state.transcriptionText,
-                words: state.words,
-                // Optional field: only persisted when word-level markers differ
-                // from words; displaySavedTranscription falls back to words.
-                timelineWords: state.timelineWords !== state.words ? state.timelineWords : undefined,
-                date: state.tp7RecordDate?.toISOString() || null,
-                duration: state.tp7FileDuration,
-                sampleRate: state.tp7SampleRate,
-                numTracks: state.tp7NumTracks,
-                transcribedAt: new Date().toISOString(),
-                provider: provider ? {
-                    id: provider.id,
-                    name: provider.name,
-                    endpoint: provider.endpoint,
-                    keyHeader: provider.keyHeader,
-                    params: provider.params
-                } : null
-            });
-        } catch (err) {
-            log(`Failed to save transcription: ${err.message}`, 'error');
-        }
     }
 }
 
@@ -343,9 +352,10 @@ function generateSRT(items) {
  * @returns {Promise<string>}
  */
 async function generateJSON() {
-    if (!state.currentFilename) return '{}';
+    const key = state.transcriptKey;
+    if (!key) return '{}';
     const all = await loadTranscriptions();
-    const data = all[state.currentFilename];
+    const data = all[key];
     return data ? JSON.stringify(data, null, 2) : '{}';
 }
 
@@ -431,7 +441,8 @@ function updateProviderMeta(provider) {
  * Display a saved transcription from storage (text only, no player features)
  * @param {Object} data - Stored transcription data
  */
-export function displaySavedTranscription(data) {
+export function displaySavedTranscription(data, key) {
+    state.transcriptKey = data.text ? key : null;
     state.transcriptionText = data.text || '';
     // Defensive: imported data may carry words of the wrong type
     state.words = Array.isArray(data.words)
@@ -443,10 +454,11 @@ export function displaySavedTranscription(data) {
 
     // Rebuild markers from the saved timestamps (they carry start/end), so the
     // timeline matches THIS file instead of keeping the previous file's markers.
-    renderTimelineMarkers(state.timelineWords, data.duration || state.tp7FileDuration);
+    const matchesRecorder = !state.characteristic || key === state.selection;
+    renderTimelineMarkers(matchesRecorder ? state.timelineWords : [], data.duration || state.tp7FileDuration);
 
     elements.transcriptionEl.innerHTML = '';
-    if (state.words.length > 0) {
+    if (matchesRecorder && state.words.length > 0) {
         state.words.forEach((item, i) => {
             const span = document.createElement('span');
             span.className = 'word';
@@ -454,14 +466,14 @@ export function displaySavedTranscription(data) {
             span.dataset.index = i;
             span.dataset.start = item.start;
             span.addEventListener('click', () => {
-                if (onWordSeek) onWordSeek(item.start);
+                seekWord(key, item.start);
             });
             elements.transcriptionEl.appendChild(span);
         });
     } else {
         elements.transcriptionEl.textContent = state.transcriptionText || 'No transcription available';
     }
-    elements.resultSection.classList.remove('hidden');
+    elements.resultSection.classList.toggle('hidden', !data.text);
     if (data.provider) {
         updateProviderMeta(data.provider);
     } else {
@@ -478,8 +490,8 @@ export function downloadWav() {
     const url = URL.createObjectURL(state.lastWavBlob);
     const a = document.createElement('a');
     a.href = url;
-    const basename = (state.currentFilename || 'tp7_audio').replace(/^.*\//, '').replace(/\.wav$/i, '');
-    a.download = basename + '.wav';
+    const basename = (state.transferredFilename || 'tp7_audio').replace(/^.*\//, '').replace(/\.wav$/i, '');
+    a.download = state.downloadName || basename + '.wav';
     a.click();
     URL.revokeObjectURL(url);
 }

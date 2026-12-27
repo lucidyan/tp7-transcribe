@@ -1,114 +1,140 @@
-// USB MIDI transport (Web MIDI API)
-// =================================
-// Talks the same TE SysEx protocol as ble.js, but over a wired USB-MIDI port.
-// Sends raw SysEx (no BLE-MIDI framing) and reshapes incoming SysEx via
-// wrapMidiMessage() so the shared parsePacket()/handleIncoming() pipeline works
-// unchanged. Audio transfer arrives as AUDIO_DATA SysEx and uses the shared
-// transfer/decode pipeline.
-
-import { CMD, SYSEX } from './lib/constants.js';
-import { cmd, greeting, nextRid, wrapMidiMessage } from './lib/midi.js';
-import { sendSysex, handleIncoming, applyConnectedUI, onDisconnected } from './ble.js';
-import { elements, log, sleep } from './ui.js';
+// USB MIDI transport. The input and output have independent Web MIDI identifiers.
+import { SYSEX, TE_CMD } from './lib/constants.js';
+import { greeting, nextRid, wrapMidiMessage } from './lib/midi.js';
+import { startSession, requestReply, handleIncoming, applyConnectedUI, onDisconnected, disconnect } from './ble.js';
+import { elements, log } from './ui.js';
 import { state } from './state.js';
 
-const DELAY_AFTER_GREETING_MS = 150;
-const DELAY_SESSION_INIT_MS = 2000;
-const PORT_NAME_MATCH = /tp-?7/i;
+const inputSelect = document.getElementById('usb-input');
+const outputSelect = document.getElementById('usb-output');
+const picker = document.getElementById('usb-port-picker');
+let access;
+let attempt = 0;
+let connecting = false;
 
-/** Find the first MIDI port whose name looks like a TP-7. */
-function findTp7Port(ports) {
-    for (const port of ports.values()) {
-        if (PORT_NAME_MATCH.test(port.name || '')) return port;
+function updatePicker() {
+    picker.classList.toggle('hidden', elements.transportSelect.value !== 'usb' ||
+        (inputSelect.options.length <= 1 && outputSelect.options.length <= 1));
+    inputSelect.disabled = outputSelect.disabled = connecting || !!state.characteristic;
+}
+
+document.getElementById('transport-select').addEventListener('change', updatePicker);
+document.addEventListener('tp7-controls', updatePicker);
+
+function fillSelector(select, ports) {
+    const available = [...ports.values()].filter(port =>
+        port.state !== 'disconnected' && /tp-?7/i.test(port.name || ''));
+    const previous = select.value;
+    const options = available.map(port => {
+        const duplicate = available.some(other => other !== port && other.name === port.name);
+        return new Option(duplicate ? port.name + ' (' + port.id + ')' : port.name, port.id);
+    });
+    if (available.length > 1) options.unshift(new Option('Choose a port', ''));
+    select.replaceChildren(...options);
+    if (available.some(port => port.id === previous)) select.value = previous;
+}
+
+function refreshPorts() {
+    fillSelector(inputSelect, access.inputs);
+    fillSelector(outputSelect, access.outputs);
+    updatePicker();
+}
+
+function setConnecting(value) {
+    connecting = value;
+    elements.transportSelect.disabled = value;
+    elements.connectBtn.disabled = value;
+    elements.connectBtn.classList.toggle('hidden', value);
+    updatePicker();
+}
+
+function releasePair() {
+    const { usbInput, usbOutput } = state;
+    if (usbInput) usbInput.onmidimessage = null;
+    state.usbInput = state.usbOutput = state.characteristic = state.transport = null;
+    for (const port of [usbInput, usbOutput]) {
+        port?.close?.()?.catch?.(() => {});
     }
-    return null;
+    onDisconnected();
 }
 
-function portNames(ports) {
-    return [...ports.values()].map(p => p.name).join(', ') || '(none)';
+function onPortChange(event) {
+    const port = event.port;
+    if (port.state === 'disconnected' && (port === state.usbInput || port === state.usbOutput)) {
+        ++attempt;
+        connecting = false;
+        log('USB MIDI device disconnected', 'error');
+        releasePair();
+    }
+    refreshPorts();
 }
 
-function setConnectButtonAvailable(available) {
-    elements.connectBtn.disabled = !available;
-    elements.connectBtn.classList.toggle('hidden', !available);
-}
-
-function clearUsbState() {
-    if (state.usbInput) state.usbInput.onmidimessage = null;
-    state.transport = null;
-    state.usbInput = null;
-    state.usbOutput = null;
-    state.characteristic = null;
-}
-
-/**
- * Connect to a USB-connected TP-7 via the Web MIDI API.
- * Wired to the Connect button when the transport selector is set to "USB MIDI".
- */
 export async function connectUsb() {
     if (!navigator.requestMIDIAccess) {
-        log('Web MIDI not supported in this browser. Use Chrome/Edge.', 'error');
+        log('Web MIDI not supported in this browser.', 'error');
         return;
     }
-    setConnectButtonAvailable(false);
+    if (connecting || state.characteristic) return;
+    const token = ++attempt;
+    setConnecting(true);
+    let input, output;
+    let pairVerified = false;
     try {
-        log('Requesting MIDI access...');
-        let access;
-        try {
-            access = await navigator.requestMIDIAccess({ sysex: true });
-        } catch (err) {
-            throw new Error(`USB MIDI access denied or SysEx unavailable: ${err?.message || String(err)}`);
+        if (!access) {
+            log('Requesting MIDI access...');
+            try {
+                access = await navigator.requestMIDIAccess({ sysex: true });
+            } catch (err) {
+                throw new Error('USB MIDI access denied or SysEx unavailable: ' + err.message);
+            }
+            access.onstatechange = onPortChange;
         }
-
-        const input = findTp7Port(access.inputs);
-        const output = findTp7Port(access.outputs);
+        refreshPorts();
+        if (!inputSelect.options.length || !outputSelect.options.length) {
+            throw new Error('No TP-7 MIDI port found for input or output.');
+        }
+        input = access.inputs.get(inputSelect.value);
+        output = access.outputs.get(outputSelect.value);
         if (!input || !output) {
-            log(`No TP-7 MIDI port found. Inputs: ${portNames(access.inputs)} | Outputs: ${portNames(access.outputs)}`, 'error');
-            setConnectButtonAvailable(true);
+            log('Choose the USB input and output for the same TP-7, then click Connect.');
             return;
         }
 
         state.transport = 'usb';
         state.usbInput = input;
-        state.usbOutput = output;
-        // Truthy "connected" sentinel used app-wide; USB sends route via sendSysex,
-        // so no GATT methods are ever called on it.
-        state.characteristic = output;
-
-        input.onmidimessage = (event) => {
-            if (event.data[0] !== SYSEX.START) return;  // ignore clock/active-sensing/etc.
-            handleIncoming(wrapMidiMessage(event.data));
+        state.usbOutput = state.characteristic = output;
+        const ownsPair = () => token === attempt && input === state.usbInput && output === state.usbOutput;
+        input.onmidimessage = ({ data }) => {
+            if (!ownsPair() || data[0] !== SYSEX.START) return;
+            if (!pairVerified && data[8] !== TE_CMD.GREETING) return;
+            handleIncoming(wrapMidiMessage(data));
         };
 
-        access.onstatechange = (event) => {
-            const port = event.port;
-            if (port.state === 'disconnected' && (port === state.usbInput || port === state.usbOutput)) {
-                log('USB MIDI device disconnected', 'error');
-                clearUsbState();
-                onDisconnected();
-            }
-        };
-
-        // Same handshake as the BLE path: greeting ping, then start the session.
         log('Sending greeting...');
-        await sendSysex(greeting(nextRid()), 'GREETING');
-        await sleep(DELAY_AFTER_GREETING_MS);
-
+        await requestReply(greeting(nextRid()), 'GREETING',
+            event => event.type === 'greeting' && event.info.product === 'TP-7');
+        if (!ownsPair()) return;
+        pairVerified = true;
         log('Starting session...');
-        await sendSysex(cmd(CMD.START_SESSION, nextRid()), 'START_SESSION');
-
-        // Handshake succeeded — only now show the connected UI
-        applyConnectedUI(output.name || 'TP-7', 'USB MIDI');
-
-        await sleep(DELAY_SESSION_INIT_MS);
-
-        if (!state.pathBytes) {
-            log('No file detected. Select a recording on TP-7.', 'error');
-        }
+        await startSession();
+        if (!ownsPair()) return;
+        applyConnectedUI(outputSelect.selectedOptions[0].text, 'USB MIDI');
+        setTimeout(() => {
+            if (ownsPair() && !state.pathBytes) log('No file detected. Select a recording on TP-7.', 'error');
+        }, 2000);
     } catch (err) {
-        console.error('USB MIDI connect error:', err);
-        log(`Error: ${err?.message || String(err)}`, 'error');
-        clearUsbState();
-        setConnectButtonAvailable(true);
+        if (token !== attempt || (output && state.usbOutput !== output)) return;
+        log('Error: ' + (err?.message || String(err)), 'error');
+        if (state.usbOutput) {
+            // Only a proven pair might have entered APP mode and need STOP_SESSION.
+            if (pairVerified) disconnect();
+            else releasePair();
+        }
+    } finally {
+        if (token === attempt) {
+            connecting = false;
+            if (!state.characteristic) setConnecting(false);
+            else updatePicker();
+        }
     }
 }

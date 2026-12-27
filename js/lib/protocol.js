@@ -3,9 +3,7 @@
 
 import { CMD, PKT, TE_CMD, SYSEX, BLE_MIDI, TRACK_EVT } from './constants.js';
 import {
-    midi7bitUnpack, readUint32LE, isProductCmd, isDataByte,
-    readFirstDataByte, collectDataBytes, decodeInlineMsbLE32,
-    extractDataBytes, isSysexHeader
+    midi7bitUnpack, readUint32LE, extractDataBytes, isSysexHeader
 } from './midi.js';
 
 /**
@@ -32,67 +30,102 @@ export function parsePacket(data) {
 }
 
 /**
- * Route incoming MIDI packet to the appropriate sub-parser.
- * @param {Uint8Array} data
- * @returns {{ type: string }|null}
+ * Decode a complete, terminated UTF-8 path.
+ * @param {number[]} bytes
+ * @returns {string[]|null}
  */
-function parseMidiPacket(data) {
-    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - 1; i++) {
-        const command = data[i];
-
-        if (command === CMD.TRACK_EVENT && isProductCmd(data, i)) {
-            return parseTrackEvent(data, i);
-        }
-        if (command === CMD.POSITION_EVENT && isProductCmd(data, i)) {
-            return parsePositionEvent(data, i);
-        }
-        if (command === CMD.PLAYBACK_STATE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) {
-                return { type: 'playback_state', playing: val === 1 };
-            }
-            return null;
-        }
-        if (command === CMD.SESSION_ACTIVE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) {
-                return { type: 'session_active', active: val === 1 };
-            }
-            return null;
-        }
-        if (command === CMD.RECORDING_STATE && isProductCmd(data, i)) {
-            const val = readFirstDataByte(data, i);
-            if (val !== null) {
-                return { type: 'recording_state', recording: val === 1 };
-            }
-            return null;
-        }
-        if (command === CMD.AUDIO_DATA && isProductCmd(data, i)) {
-            return parseAudioData(data, i);
-        }
-        if (command === CMD.AUDIO_COMPLETE && isProductCmd(data, i)) {
-            return { type: 'audio_complete' };
-        }
-    }
-
-    // Check for GREETING response (top-level TE command, not wrapped in 0x7F)
-    return parseGreetingResponse(data);
+function decodePath(bytes) {
+    if (bytes.at(-1) !== 0) return null;
+    try {
+        const parts = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes))
+            .slice(0, -1).split('\0');
+        return parts.length >= 2 && parts.every(p => p && !/[\x00-\x1f\x7f]/u.test(p)) ? parts : null;
+    } catch { return null; }
 }
 
-/**
- * Parse TRACK_EVENT payload from a MIDI packet.
- * @param {Uint8Array} data - Raw BLE packet
- * @param {number} cmdIdx - Index of the TRACK_EVENT command byte
- * @returns {{ type: 'track_event', sampleRate: number, numFrames: number, numTracks: number, duration: number, date: Date, folder: string, filename: string, pathBytes: number[] }|null}
- */
-export function parseTrackEvent(data, cmdIdx) {
-    const msbIdx = cmdIdx - 1;
-    if (!isDataByte(data[msbIdx])) return null;
+function parseMidiPacket(data) {
+    const base = BLE_MIDI.HEADER_SIZE;
+    if (!isSysexHeader(data, base) || data[base + 4] !== SYSEX.DEVICE ||
+        data[base + 5] !== SYSEX.PROTO_1 || data.at(-1) !== SYSEX.END) return null;
+    const flags = data[base + 6];
+    const reply = (flags & 0x40) === 0;
+    const rid = flags & 0x20 ? ((flags & 31) << 7) | data[base + 7] : null;
+    const outer = data[base + 8];
+    const start = base + (reply ? 10 : 9);
+    if (data.length <= start || (outer !== TE_CMD.PRODUCT_SPECIFIC && outer !== TE_CMD.GREETING)) return null;
+    const status = reply ? data[base + 9] : null;
+    if (reply && status > 3) return null;
+    // BLE can insert a timestamp before F7. USB supplies the same envelope without it.
+    const packed = extractDataBytes(data, start);
+    if (packed.length % 8 === 1) return null;
+    const bytes = midi7bitUnpack(packed);
+    let event;
+    if (reply && (status || !bytes.length)) event = { type: 'ack' };
+    else if (outer === TE_CMD.PRODUCT_SPECIFIC) event = productEvent(bytes);
+    else if (reply) event = greetingEvent(bytes);
+    return event ? { ...event, reply, rid, outer, status } : null;
+}
 
-    const packed = extractDataBytes(data, msbIdx);
-    const unpacked = midi7bitUnpack(packed);
-    if (unpacked.length < TRACK_EVT.MIN_SIZE || unpacked[0] !== CMD.TRACK_EVENT) return null;
+function productEvent(bytes) {
+    const command = bytes[0];
+    if (command >= 0x56 && command <= 0x59) {
+        if (command === 0x58 && bytes.length === 44) {
+            const free = readUint32LE(bytes, 4);
+            const clusters = readUint32LE(bytes, 8) - 2;
+            const sectors = bytes[12] | (bytes[13] << 8);
+            const valid = bytes[3] > 0 && bytes[3] <= 3 && free <= clusters &&
+                sectors > 0 && sectors <= 128 && (sectors & (sectors-1)) === 0;
+            return { type: 'device_info', key: bytes[1],
+                battery: bytes[2] <= 100 ? bytes[2] : null,
+                freeBytes: valid ? free * sectors * 512 : null,
+                loop: bytes[14], cues: bytes[15], loopFrame: readUint32LE(bytes, 16),
+                tempo: readUint32LE(bytes, 20), inputs: readUint32LE(bytes, 24),
+                playMode: bytes[28], memo: bytes[29], rate: bytes[30], bpm: bytes[31] + 40,
+                modes: bytes.slice(32,35), gains: bytes.slice(35,38),
+                through: bytes[38], compression: bytes[39],
+                recording: !!bytes[40], armed: !!bytes[41], playing: !!bytes[42], midi: bytes[43] };
+        }
+        if (command === 0x59 && bytes.length === 8 && bytes[1] < bytes[2] && bytes[2] <= 128) {
+            return { type: 'cue_point', index: bytes[1], count: bytes[2],
+                note: bytes[3] < 128 ? bytes[3] : null, frame: readUint32LE(bytes, 4) };
+        }
+        if (command === 0x56 && bytes.length === 28) {
+            return { type: 'control_status', op: bytes[1], result: bytes[2],
+                mode: ['library','recordings','memo'][bytes[3]], selected: !!bytes[4],
+                playing: !!bytes[5], recording: !!bytes[6], armed: !!bytes[7],
+                index: readUint32LE(bytes, 8), count: readUint32LE(bytes, 12),
+                mutes: bytes.slice(16, 22), levels: bytes.slice(22, 28) };
+        }
+        if (command === 0x57 && bytes.length >= 10) {
+            const path = decodePath(bytes.slice(8));
+            if (!path || path.length !== 2) return null;
+            return { type: 'catalogue_entry', index: bytes[1] | (bytes[2] << 8),
+                kind: bytes[3], stamp: readUint32LE(bytes, 4), filename: path[0], folder: path[1] };
+        }
+        return null;
+    }
+    if (command === CMD.TRACK_EVENT) return trackEvent(bytes);
+    if (command === CMD.AUDIO_DATA) return { type: 'audio_block', payload: Uint8Array.from(bytes.slice(1)) };
+    if (command === CMD.AUDIO_COMPLETE && bytes.length <= 2) {
+        return { type: 'audio_complete', aborted: bytes[1] === 1 };
+    }
+    if (command === CMD.POSITION_EVENT && bytes.length === 5) {
+        const ms = readUint32LE(bytes, 1);
+        return { type: 'position', ms, seconds: ms / 1000 };
+    }
+    if (bytes.length !== 2 || bytes[1] > 1) return null;
+    const enabled = bytes[1] === 1;
+    switch (command) {
+        case CMD.PLAYBACK_STATE: return { type: 'playback_state', playing: enabled };
+        case CMD.RECORDING_STATE: return { type: 'recording_state', recording: enabled };
+        case CMD.SESSION_ACTIVE: return { type: 'session_active', active: enabled };
+        case CMD.FILE_TRANSFER_ACTIVE: return { type: 'file_transfer', active: enabled };
+        default: return null;
+    }
+}
 
+function trackEvent(unpacked) {
+    if (unpacked.length < TRACK_EVT.MIN_SIZE) return null;
     const sampleRate = readUint32LE(unpacked, TRACK_EVT.SAMPLE_RATE);
     const numFrames = readUint32LE(unpacked, TRACK_EVT.NUM_FRAMES);
     const numTracks = unpacked[TRACK_EVT.NUM_TRACKS];
@@ -104,20 +137,11 @@ export function parseTrackEvent(data, cmdIdx) {
         unpacked[d + 3], unpacked[d + 4], unpacked[d + 5]
     );
 
-    // Folder + filename from unpacked bytes
-    const pathParts = new TextDecoder()
-        .decode(new Uint8Array(unpacked.slice(TRACK_EVT.MIN_SIZE)))
-        .split('\0').filter(Boolean);
-    if (pathParts.length < 2) return null;
-
-    const folder = pathParts[0];
-    const filename = pathParts[pathParts.length - 1];
-
-    // Raw path bytes for file transfer (7-bit encoding intact)
-    const rawBytes = extractDataBytes(data, cmdIdx + 1, false);
-    const rawStr = new TextDecoder().decode(new Uint8Array(rawBytes));
-    const folderStart = rawStr.indexOf(folder.slice(0, 5));
-    const pathBytes = folderStart >= 0 ? rawBytes.slice(folderStart) : rawBytes;
+    const parts = decodePath(unpacked.slice(TRACK_EVT.MIN_SIZE));
+    if (!parts || !Number.isFinite(date.getTime())) return null;
+    const filename = parts.pop();
+    const folder = parts.join('/');
+    const pathBytes = Array.from(new TextEncoder().encode(folder + '\0' + filename + '\0'));
 
     return {
         type: 'track_event',
@@ -126,70 +150,43 @@ export function parseTrackEvent(data, cmdIdx) {
         numTracks,
         duration,
         date,
+        dateBytes: unpacked.slice(d, d + 6),
         folder,
         filename,
         pathBytes
     };
 }
 
-/**
- * Parse an AUDIO_DATA (0x47) SysEx packet into an audio data packet.
- *
- * Over BLE, audio arrives as raw 0x02/0x03 (DATA_FIRST/CONT) packets that form one
- * continuous ADPCM stream. Over USB MIDI everything is SysEx (<0x80), so the device
- * wraps each audio chunk as AUDIO_DATA with the bytes group-packed (Format 1) — same
- * encoding as TRACK_EVENT. Each AUDIO_DATA message is a SELF-CONTAINED ADPCM block:
- * a 4-byte little-endian sample offset followed by an independent DVI/IMA ADPCM block
- * (its own predictor/step header). Emit it as an 'audio_block' so decodeADPCM() can
- * reset codec state per block — matching the device's native per-block decode.
- * @param {Uint8Array} data
- * @param {number} cmdIdx - Index of the AUDIO_DATA command byte
- * @returns {{ type: 'audio_block', payload: Uint8Array }|null}
- */
-export function parseAudioData(data, cmdIdx) {
-    const msbIdx = cmdIdx - 1;
-    if (!isDataByte(data[msbIdx])) return null;
-    const unpacked = midi7bitUnpack(extractDataBytes(data, msbIdx));
-    if (unpacked[0] !== CMD.AUDIO_DATA) return null;
-    return { type: 'audio_block', payload: new Uint8Array(unpacked.slice(1)) };
-}
-
-/**
- * Parse POSITION_EVENT payload.
- * @param {Uint8Array} data - Raw BLE packet
- * @param {number} cmdIdx - Index of the POSITION_EVENT command byte
- * @returns {{ type: 'position', ms: number, seconds: number }|null}
- */
-export function parsePositionEvent(data, cmdIdx) {
-    const msbByte = data[cmdIdx - 1];
-    const posBytes = collectDataBytes(data, cmdIdx, 4);
-    if (posBytes.length < 4) return null;
-
-    const ms = decodeInlineMsbLE32(msbByte, posBytes);
-    return { type: 'position', ms, seconds: ms / 1000 };
-}
-
-/**
- * Parse GREETING response from device info payload.
- * @param {Uint8Array} data - Raw BLE packet
- * @returns {{ type: 'greeting', info: Object }|null}
- */
-export function parseGreetingResponse(data) {
-    for (let i = BLE_MIDI.HEADER_SIZE; i < data.length - SYSEX.MIN_MSG_SIZE; i++) {
-        if (isSysexHeader(data, i) && data[i + SYSEX.CMD_OFFSET] === TE_CMD.GREETING) {
-            const infoBytes = extractDataBytes(data, i + SYSEX.GREETING_DATA_OFFSET)
-                .filter(b => b !== 0);
-            if (infoBytes.length === 0) break;
-
-            const infoStr = new TextDecoder().decode(new Uint8Array(infoBytes));
-            const info = {};
-            infoStr.split(';').forEach(pair => {
-                const [key, val] = pair.split(':');
-                if (key && val) info[key.trim()] = val.trim();
-            });
-
-            return { type: 'greeting', info };
-        }
+function greetingEvent(bytes) {
+    const text = new TextDecoder().decode(Uint8Array.from(bytes)).replace(/\0+$/, '');
+    const info = {};
+    for (const pair of text.split(';')) {
+        const separator = pair.indexOf(':');
+        if (separator > 0) info[pair.slice(0, separator).trim()] = pair.slice(separator + 1).trim();
     }
-    return null;
+    return Object.keys(info).length ? { type: 'greeting', info } : null;
+}
+
+// Direct payload decoders also accept the command-byte index used by callers
+// inspecting a single BLE packet. The session path always validates its envelope.
+function productAt(data, cmdIdx, command) {
+    if (cmdIdx < 1 || data[cmdIdx] !== command || data[cmdIdx - 1] >= 128) return null;
+    return productEvent(midi7bitUnpack(extractDataBytes(data, cmdIdx - 1)));
+}
+
+export function parseTrackEvent(data, cmdIdx) {
+    return productAt(data, cmdIdx, CMD.TRACK_EVENT);
+}
+
+export function parseAudioData(data, cmdIdx) {
+    return productAt(data, cmdIdx, CMD.AUDIO_DATA);
+}
+
+export function parsePositionEvent(data, cmdIdx) {
+    return productAt(data, cmdIdx, CMD.POSITION_EVENT);
+}
+
+export function parseGreetingResponse(data) {
+    const event = parseMidiPacket(data);
+    return event?.type === 'greeting' ? event : null;
 }

@@ -136,7 +136,8 @@
     const buffer = new ArrayBuffer(bytes.length);
     const view = new DataView(buffer);
     for (let i = 0; i < bytes.length; i++) view.setUint8(i, bytes[i]);
-    notificationCallback({ target: { value: view } });
+    mockCharacteristic.value = view;
+    notificationCallback({ target: mockCharacteristic });
   }
 
   // --- Public API for tests ---
@@ -150,10 +151,26 @@
    * @param {number} numTracks - number of tracks (1-6)
    * @param {string} [dateStr] - ISO date string, default "2026-02-05T17:49:50"
    */
+  let trackDuration = 10;
+  let confirmSession = true;
+  let confirmLoad = true;
+  let greetingDelay = 0;
+  let greetingText = 'product:TP-7;sw_version:1.1.11';
+  let openDelay = 0;
+  let openStatus = 0;
+  function respond(request, bytes, status = 0) {
+    const start = 3; // packet type and two timestamps precede F0
+    const wire = new Uint8Array([...request.slice(start, start + 6),
+      request[start + 6] & 0x3f, request[start + 7], request[start + 8], status,
+      ...midi7bitPack(bytes), SYSEX.END]);
+    sendNotification(Array.from(frameMidi(wire)));
+  }
+
   function sendTrackEvent(folder, filename, sampleRate, numFrames, numTracks, dateStr) {
     sampleRate = sampleRate || 48000;
     numFrames = numFrames || 480000;
     numTracks = numTracks || 1;
+    trackDuration = numFrames / sampleRate;
     const date = dateStr ? new Date(dateStr) : new Date(2026, 1, 5, 17, 49, 50);
 
     // Build the unpacked payload that midi7bitUnpack should produce:
@@ -258,22 +275,8 @@
 
   /** Send a GREETING response (device info string, e.g. "product:TP-7;version:1.2.3") */
   function sendGreeting(infoStr) {
-    const enc = new TextEncoder();
-    const infoBytes = enc.encode(infoStr);
-    const rid = nextRid();
-    // Layout matches unit test (test_protocol.js buildGreetingPacket):
-    // F0 MFG(3) DEV PROTO(2) RID_LO GREETING RID_HI 0x00 ...infoBytes F7
-    const sysex = new Uint8Array([
-      SYSEX.START, SYSEX.MFG_1, SYSEX.MFG_2, SYSEX.MFG_3,
-      SYSEX.DEVICE, SYSEX.PROTO_1, SYSEX.PROTO_2,
-      rid & SYSEX.MAX_7BIT,
-      TE_CMD.GREETING,
-      (rid >> 7) & SYSEX.MAX_7BIT,
-      0x00,
-      ...infoBytes,
-      SYSEX.END
-    ]);
-    sendNotification(Array.from(frameMidi(sysex)));
+    const request = allWrites.findLast(packet => packet[3 + 8] === TE_CMD.GREETING);
+    if (request) respond(request, new TextEncoder().encode(infoStr));
   }
 
   /** Trigger a BLE disconnection event */
@@ -292,32 +295,39 @@
       const arr = Array.from(new Uint8Array(bytes.buffer || bytes));
       allWrites.push(arr);
 
-      // Detect REQUEST_AUDIO and enqueue mock data packets
-      const hasRequestAudio = arr.some((b, i) =>
-        b === CMD.REQUEST_AUDIO && i >= 5 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
-      );
-      if (hasRequestAudio) {
-        setTimeout(() => sendMockTransferData(), 10);
+      const index = arr.indexOf(SYSEX.START, 3) + 8;
+      if (arr[index] === TE_CMD.GREETING) {
+        setTimeout(() => respond(arr, new TextEncoder().encode(greetingText)), greetingDelay);
       }
-
-      // Detect LOAD_FILE and respond with a TRACK_EVENT for that file
-      const loadFileIdx = arr.findIndex((b, i) =>
-        b === CMD.LOAD_FILE && i >= 5 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
-      );
-      if (loadFileIdx >= 0) {
-        setTimeout(() => {
-          // Extract folder\0filename\0 from the SysEx args after LOAD_FILE cmd
-          const argsStart = loadFileIdx + 1;
-          const argsEnd = arr.indexOf(SYSEX.END, argsStart);
-          const rawArgs = arr.slice(argsStart, argsEnd >= 0 ? argsEnd : arr.length);
-          const decoded = new TextDecoder().decode(new Uint8Array(rawArgs));
-          const parts = decoded.split('\0').filter(Boolean);
-          if (parts.length >= 2) {
-            sendTrackEvent(parts[0], parts[1], 48000, 480000, 1);
-          }
-        }, 50);
+      if (arr[index] === TE_CMD.PRODUCT_SPECIFIC) {
+        const packed = arr.slice(index + 1, arr.lastIndexOf(SYSEX.END)).filter(n => n < 128);
+        const raw = [];
+        for (let i = 0; i < packed.length; i++) {
+          if (i % 8 === 0) continue;
+          const flags = packed[i - (i % 8)];
+          raw.push(packed[i] | (((flags >> (i % 8 - 1)) & 1) << 7));
+        }
+        if (raw[0] === CMD.START_SESSION && confirmSession) {
+          setTimeout(() => respond(arr, [CMD.SESSION_ACTIVE, 1]), 5);
+        }
+        if (raw[0] === CMD.ENTER_FILE_TRANSFER) {
+          setTimeout(() => respond(arr, openStatus ? [] : [CMD.FILE_TRANSFER_ACTIVE, 1], openStatus), openDelay);
+        }
+        if (raw[0] === CMD.SET_POSITION) respond(arr, []);
+        if (raw[0] === CMD.STOP_PLAYBACK) respond(arr, [CMD.PLAYBACK_STATE, 0]);
+        if (raw[0] === CMD.START_PLAYBACK) respond(arr, [CMD.PLAYBACK_STATE, 1]);
+        if (raw[0] === CMD.QUIT_FILE_TRANSFER) respond(arr, [CMD.FILE_TRANSFER_ACTIVE, 0]);
+        if (raw[0] === CMD.ABORT_AUDIO) respond(arr, [CMD.AUDIO_COMPLETE, 1]);
+        if (raw[0] === CMD.REQUEST_AUDIO && raw.length === 9) {
+          respond(arr, []);
+          setTimeout(() => sendMockTransferData(raw), 10);
+        }
+        if (raw[0] === CMD.LOAD_FILE && raw.length >= 5 && confirmLoad) {
+          respond(arr, []);
+          const [folder, file] = new TextDecoder().decode(Uint8Array.from(raw.slice(1))).split('\0');
+          if (folder && file) setTimeout(() => sendTrackEvent(folder, file, 48000, 480000, 1), 50);
+        }
       }
-
       return Promise.resolve();
     }
   };
@@ -325,13 +335,13 @@
   /** Send mock audio transfer data (valid ADPCM that decodes to ~1s of audio).
    *
    * Wire format per logical AUDIO_DATA message (matches js/lib/adpcm.js decodeADPCM):
-   *   [4-byte LE sample offset][predictor int16 BIG-ENDIAN][stepIndex][nibbles...]
+   *   [4-byte LE offset in ms][predictor int16 BIG-ENDIAN][stepIndex][nibbles...]
    *
    * Over BLE the message is fragmented: DATA_FIRST carries the start, DATA_CONT
    * continues. The decoder reassembles the fragments into one logical message, then
    * decodes the independent ADPCM block starting at byte 4 (after the offset).
    */
-  function sendMockTransferData() {
+  function sendMockTransferData(request) {
     if (customTransferData) {
       for (const pkt of customTransferData) {
         sendNotification([pkt.type, ...pkt.payload]);
@@ -339,25 +349,14 @@
       return;
     }
 
-    // Build a valid logical AUDIO_DATA message:
-    //   offset LE32 = 0x00000000 (first block)
-    //   predictor BE int16 = 1 (0x00, 0x01)
-    //   stepIndex = 7
-    //   nibbles: 200 bytes of 0x11
-    const offsetLE32 = [0x00, 0x00, 0x00, 0x00];
-    const predictorBE = [0x00, 0x01]; // predictor=1 as big-endian int16
-    const stepIndex = [0x07];
-    const adpcmData = new Array(200).fill(0x11);
-
-    const firstPayload = [...offsetLE32, ...predictorBE, ...stepIndex, ...adpcmData];
-    const firstPacket = [PKT.DATA_FIRST, ...firstPayload];
-    sendNotification(firstPacket);
-
-    // DATA_CONT packets continue the nibble stream of the same logical message
-    for (let i = 0; i < 20; i++) {
-      const contData = new Array(200).fill(0x11);
-      const contPacket = [PKT.DATA_CONT, ...contData];
-      sendNotification(contPacket);
+    const data = new DataView(Uint8Array.from(request.slice(1)).buffer);
+    const start = data.getUint32(0, true);
+    const length = data.getUint32(4, true) || trackDuration - start;
+    for (let i = 0; i < Math.floor(length * 4); i++) {
+      const block = [...uint32ToLE(start * 1000 + i * 250), 0, 1, 7, ...new Array(2000).fill(0x11)];
+      for (let j = 0; j < block.length; j += 200) {
+        sendNotification([j ? PKT.DATA_CONT : PKT.DATA_FIRST, ...block.slice(j, j + 200)]);
+      }
     }
 
     // Real device signals end-of-transfer with AUDIO_COMPLETE after the last
@@ -463,11 +462,19 @@
     sendPositionEvent,
     sendPlaybackState,
     sendSessionActive,
+    complete() { sendNotification(Array.from(frameMidi(buildCmd(CMD.AUDIO_COMPLETE, nextRid())))); },
     sendRecordingState,
     sendGreeting,
     sendNotification,
     triggerDisconnect,
     allWrites,
+    respond,
+    set greetingDelay(value) { greetingDelay = value; },
+    set greetingText(value) { greetingText = value; },
+    set openDelay(value) { openDelay = value; },
+    set openStatus(value) { openStatus = value; },
+    set confirmSession(value) { confirmSession = value; },
+    set confirmLoad(value) { confirmLoad = value; },
     get notificationCallback() { return notificationCallback; },
     set requestDeviceShouldFail(v) { requestDeviceShouldFail = v; },
     set reconnectFailCount(v) { reconnectFailCount = v; reconnectAttempts = 0; },

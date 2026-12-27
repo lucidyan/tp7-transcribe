@@ -2,14 +2,12 @@
 // ==============================================
 
 import { loadTranscriptions, getSeenFiles } from './storage.js';
-import { tp7LoadFile, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
-import { runTransfer } from './transfer.js';
+import { updateButtonStates, tp7LoadFile, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
+import { runTransfer, cancelTransfer } from './transfer.js';
 import { transcribe, displayTranscription, cancelTranscription } from './transcribe.js';
-import { elements, log, sleep } from './ui.js';
+import { elements, log } from './ui.js';
 import { state } from './state.js';
 
-const DELAY_AFTER_LOAD_MS = 2500;
-const DELAY_AFTER_SEEK_MS = 500;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 let batchAborted = false;
@@ -20,11 +18,13 @@ let batchRunning = false;
  * @param {Object} providers - Provider configurations
  */
 export async function startBatchTranscribe(providers) {
-    if (batchRunning) return;
+    if (batchRunning || state.transcribing || state.transfer || state.selectionPending) return;
     batchRunning = true;
+    state.batching = true;
 
     if (!state.characteristic) {
         log('Connect to TP-7 first', 'error');
+        state.batching = false;
         batchRunning = false;
         return;
     }
@@ -39,6 +39,7 @@ export async function startBatchTranscribe(providers) {
         transcriptions = await loadTranscriptions();
     } catch (err) {
         log(`Batch init failed: ${err.message}`, 'error');
+        state.batching = false;
         batchRunning = false;
         restoreButtons();
         return;
@@ -46,10 +47,11 @@ export async function startBatchTranscribe(providers) {
 
     const seen = getSeenFiles();
     const untranscribed = [...seen.entries()]
-        .filter(([key]) => key.startsWith('recordings/') && !transcriptions[key]?.text);
+        .filter(([path, take]) => path.startsWith('recordings/') && !transcriptions[take.key]?.text);
 
     if (untranscribed.length === 0) {
         log('No untranscribed files seen yet — scroll through your recordings on the TP-7 once so the app can discover them', 'error');
+        state.batching = false;
         batchRunning = false;
         restoreButtons();
         return;
@@ -68,9 +70,9 @@ export async function startBatchTranscribe(providers) {
         if (batchAborted) break;
 
         const [filename] = untranscribed[i];
-        const parts = filename.split('/');
-        const folder = parts[0];
-        const file = parts.slice(1).join('/');
+        const slash = filename.lastIndexOf('/');
+        const folder = filename.slice(0, slash);
+        const file = filename.slice(slash + 1);
 
         log(`Transcribing ${i + 1}/${untranscribed.length}: ${filename}`);
         elements.transcribeAllBtn.textContent = `Stop (${i + 1}/${untranscribed.length})`;
@@ -82,13 +84,12 @@ export async function startBatchTranscribe(providers) {
             }
 
             // Load file on device
-            await tp7LoadFile(folder, file);
-            await sleep(DELAY_AFTER_LOAD_MS);
+            const confirmed = await tp7LoadFile(folder, file);
 
             if (batchAborted) break;
 
             // Verify device loaded the requested file
-            if (state.currentFilename !== filename) {
+            if (!confirmed || state.currentFilename !== filename) {
                 log(`Skipping ${filename}: device did not confirm file load`, 'error');
                 failed++;
                 consecutiveFailures++;
@@ -99,12 +100,20 @@ export async function startBatchTranscribe(providers) {
                 continue;
             }
 
+            // A directory entry can describe an earlier recording at this path.
+            const take = state.selectedTake;
+            if (!take || state.selection !== take.key) throw new Error('Selection changed');
+            const existing = await loadTranscriptions();
+            if (batchAborted) break;
+            if (state.selection !== take.key) throw new Error('Selection changed');
+            if (existing[take.key]?.text) continue;
+
             // Transfer audio
-            await runTransfer();
+            const ok = await runTransfer({ batch: true });
 
             if (batchAborted) break;
 
-            if (!state.lastWavBlob) {
+            if (!ok || !state.lastWavBlob || state.transferredTake?.key !== take.key) {
                 log(`Skipping ${filename}: transfer produced no audio`, 'error');
                 failed++;
                 consecutiveFailures++;
@@ -118,10 +127,10 @@ export async function startBatchTranscribe(providers) {
             // Transcribe — snapshot samples BEFORE awaiting: a TRACK_EVENT during
             // the request can reset state.transferredSamples/currentFilename.
             const samples = state.transferredSamples;
-            const result = await transcribe(state.lastWavBlob, providers);
+            const result = await transcribe(state.lastWavBlob, providers, take.key);
             if (batchAborted) break; // stopped mid-request: drop the result
             if (result) {
-                await displayTranscription(result, samples, filename);
+                await displayTranscription(result, samples, take);
                 succeeded++;
                 consecutiveFailures = 0;
             } else {
@@ -145,6 +154,7 @@ export async function startBatchTranscribe(providers) {
     }
 
     stopSessionKeepalive();
+    state.batching = false;
     batchRunning = false;
     restoreButtons();
 
@@ -161,9 +171,7 @@ export async function startBatchTranscribe(providers) {
 
 function restoreButtons() {
     elements.transcribeAllBtn.textContent = 'Transcribe All';
-    elements.transcribeAllBtn.disabled = !state.characteristic;
-    elements.transferBtn.disabled = false;
-    elements.transcribeBtn.disabled = false;
+    updateButtonStates();
 }
 
 /**
@@ -172,7 +180,10 @@ function restoreButtons() {
 export function stopBatchTranscribe() {
     batchAborted = true;
     // Abort the in-flight request too — but only while the batch owns it
-    if (batchRunning) cancelTranscription();
+    if (batchRunning) {
+        cancelTransfer();
+        cancelTranscription();
+    }
 }
 
 /**

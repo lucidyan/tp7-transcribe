@@ -88,16 +88,36 @@ def test_adpcm_empty_packets_no_crash(page, page_errors):
     assert not is_disabled(page, "#transfer-btn")
 
 
-def test_adpcm_all_zero_payload(page, page_errors):
-    """Payload all zeros (offset=0, predictor=0, stepIndex=0, zero nibbles) → no crash."""
+def _complete_signal(page, predictor, step, nibble, blocks=40):
+    """Real 250 ms blocks, split into first + continuation notifications."""
     connect_device(page)
-    send_track_event(page)
-    # [offset LE32=0][predictor BE=0x0000][stepIndex=0][zero nibbles]
-    _set_custom_transfer(page, """[
-        {type: 0x02, payload: new Array(210).fill(0)}
-    ]""")
+    send_track_event(page, num_frames=blocks * 12000)
+    _set_custom_transfer(page, f"""Array.from({{length: {blocks}}}, (_, i) => {{
+        const ms = i * 250;
+        const bytes = [ms & 255, ms >> 8 & 255, ms >> 16 & 255, ms >>> 24,
+                        0, {predictor}, {step}, ...new Array(2000).fill({nibble})];
+        return Array.from({{length: 11}}, (_, j) => ({{
+            type: j ? 3 : 2, payload: bytes.slice(j * 200, j * 200 + 200)
+        }}));
+    }}).flat()""")
     page.click("#transfer-btn")
     wait_for_log(page, "Transfer complete", timeout=15000)
+    assert not is_disabled(page, "#download-btn")
+    assert page.evaluate("async () => (await import('/js/state.js')).state.lastWavBlob.size") == 44 + 8000 * blocks
+
+
+def _expect_truncated(page):
+    page.click("#transfer-btn")
+    page.evaluate("async () => { window.testState = (await import('/js/state.js')).state; }")
+    page.wait_for_function("() => window.testState.transfer?.receiving", timeout=5000)
+    page.evaluate("window.__bleMock.complete()")
+    wait_for_log(page, "Incomplete audio")
+    assert is_disabled(page, "#download-btn")
+    assert is_disabled(page, "#transcribe-btn")
+
+
+def test_adpcm_all_zero_payload(page, page_errors):
+    _complete_signal(page, 0, 0, 0)
     assert page_errors == []
 
 
@@ -109,8 +129,7 @@ def test_adpcm_single_byte_payload(page, page_errors):
     _set_custom_transfer(page, """[
         {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x01]}
     ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=15000)
+    _expect_truncated(page)
     assert page_errors == []
 
 
@@ -122,8 +141,7 @@ def test_adpcm_two_byte_payload(page, page_errors):
     _set_custom_transfer(page, """[
         {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x00, 0x01]}
     ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=15000)
+    _expect_truncated(page)
     assert page_errors == []
 
 
@@ -135,52 +153,22 @@ def test_adpcm_header_only_no_nibbles(page, page_errors):
     _set_custom_transfer(page, """[
         {type: 0x02, payload: [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07]}
     ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=15000)
+    _expect_truncated(page)
     assert page_errors == []
 
 
 def test_adpcm_constant_value_signal(page, page_errors):
-    """All nibbles 0x00 → RMS=0 → normalize divides by 1 → no crash."""
-    connect_device(page)
-    send_track_event(page)
-    # [offset LE32][predictor BE=0x0001][stepIndex=7][zero nibbles]
-    _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x01, 0x07, ...new Array(200).fill(0x00)]},
-        ...Array.from({length: 5}, () => ({type: 0x03, payload: new Array(200).fill(0x00)}))
-    ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=15000)
+    _complete_signal(page, 1, 7, 0)
     assert page_errors == []
 
 
 def test_adpcm_max_step_index(page, page_errors):
-    """stepIndex=88 (max), nibbles=0xFF → max delta swings → no crash."""
-    connect_device(page)
-    send_track_event(page)
-    # [offset LE32][predictor BE=0x0000][stepIndex=88][0xFF nibbles]
-    _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x00, 88, ...new Array(200).fill(0xFF)]},
-        ...Array.from({length: 5}, () => ({type: 0x03, payload: new Array(200).fill(0xFF)}))
-    ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=15000)
+    _complete_signal(page, 0, 88, 255)
     assert page_errors == []
 
 
 def test_adpcm_large_transfer(page, page_errors):
-    """100 DATA_CONT packets → memory/timing stress → transfer completes."""
-    connect_device(page)
-    send_track_event(page)
-    # [offset LE32][predictor BE=0x0001][stepIndex=7][nibbles]
-    _set_custom_transfer(page, """[
-        {type: 0x02, payload: [0x00,0x00,0x00,0x00, 0x00,0x01, 0x07, ...new Array(200).fill(0x11)]},
-        ...Array.from({length: 100}, () => ({type: 0x03, payload: new Array(200).fill(0x11)}))
-    ]""")
-    page.click("#transfer-btn")
-    wait_for_log(page, "Transfer complete", timeout=30000)
-    log = get_log_text(page)
-    assert "Decoded" in log
+    _complete_signal(page, 1, 7, 17, blocks=160)
     assert page_errors == []
 
 
@@ -401,8 +389,9 @@ def test_ble_disconnect_during_transfer(page, page_errors):
     send_track_event(page)
     # Prevent auto-reconnect so characteristic stays null
     page.evaluate("window.__bleMock.reconnectFailCount = 10")
+    page.evaluate("__bleMock.customTransferData = []")
     page.click("#transfer-btn")
-    page.wait_for_timeout(500)
+    page.wait_for_function("() => __bleMock.allWrites.some(w => w[3 + 10] === 0x46)")
     page.evaluate("window.__bleMock.triggerDisconnect()")
     wait_for_log(page, "Transfer error", timeout=10000)
     log = get_log_text(page)
@@ -692,8 +681,9 @@ def test_ui_transcribe_during_transfer(page):
     """Transcribe button disabled during transfer."""
     connect_device(page)
     send_track_event(page)
+    page.evaluate("__bleMock.customTransferData = []")
     page.click("#transfer-btn")
-    page.wait_for_timeout(200)
+    page.wait_for_function("() => __bleMock.allWrites.some(w => w[3 + 10] === 0x46)")
     assert is_disabled(page, "#transcribe-btn")
 
 
@@ -793,6 +783,10 @@ def test_ui_track_switch_during_transcribe(ready_page):
         "recordings", "new_track.wav", 48000, 960000, 1
     )""")
     ready_page.evaluate("window.__fetchMock.setDelay(0)")
-    wait_for_transcribe_complete(ready_page)
-    # Button should be restored
-    assert not is_disabled(ready_page, "#transcribe-btn")
+    wait_for_log(ready_page, "Finished transcription for recordings/", timeout=10000)
+    assert is_disabled(ready_page, "#transcribe-btn")
+    assert not ready_page.locator("#result-section").is_visible()
+    saved = ready_page.evaluate("async () => (await import('/js/storage.js')).loadTranscriptions()")
+    assert 'recordings/new_track.wav' not in saved
+    assert len(saved) == 1
+    assert next(iter(saved.values()))['duration'] == 10

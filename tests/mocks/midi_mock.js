@@ -78,10 +78,24 @@
     return sysex;
   }
 
+  let trackDuration = 10;
+  let confirmSession = true;
+  let confirmLoad = true;
+  let openDelay = 0;
+  let openStatus = 0;
+  function respond(request, bytes, status = 0) {
+    const start = request.indexOf(SYSEX.START);
+    const wire = new Uint8Array([...request.slice(start, start + 6),
+      request[start + 6] & 0x3f, request[start + 7], request[start + 8], status,
+      ...midi7bitPack(bytes), SYSEX.END]);
+    sendMidiMessage(wire);
+  }
+
   function sendTrackEvent(folder, filename, sampleRate, numFrames, numTracks, dateStr) {
     sampleRate = sampleRate || 48000;
     numFrames = numFrames || 480000;
     numTracks = numTracks || 1;
+    trackDuration = numFrames / sampleRate;
     const date = dateStr ? new Date(dateStr) : new Date(2026, 1, 5, 17, 49, 50);
     const enc = new TextEncoder();
     const unpacked = [CMD.TRACK_EVENT];
@@ -105,22 +119,18 @@
    * The parser (protocol.js parseAudioData) unpacks the SysEx and emits an
    * 'audio_block' packet with the raw message bytes above.
    */
-  function sendMockTransferData() {
+  function sendMockTransferData(request) {
     if (customTransferData) {
       for (const payload of customTransferData) sendAudioData(payload);
       return;
     }
 
-    // Each sendAudioData call wraps payload as AUDIO_DATA SysEx.
-    // Payload = [offset LE32][predictor BE int16][stepIndex][nibbles]
-    const offsetLE32 = [0x00, 0x00, 0x00, 0x00];
-    const predictorBE = [0x00, 0x01]; // predictor=1, big-endian
-    const stepIndex = [0x07];
-    const adpcmData = new Array(200).fill(0x11);
-    sendAudioData([...offsetLE32, ...predictorBE, ...stepIndex, ...adpcmData]);
-    for (let i = 0; i < 20; i++) {
-      const offset = uint32ToLE((i + 1) * 400); // sequential offsets
-      sendAudioData([...offset, ...predictorBE, ...stepIndex, ...new Array(200).fill(0x11)]);
+    const data = new DataView(Uint8Array.from(request.slice(1)).buffer);
+    const start = data.getUint32(0, true);
+    const length = data.getUint32(4, true) || trackDuration - start;
+    for (let i = 0; i < Math.floor(length * 4); i++) {
+      const block = [...uint32ToLE(start * 1000 + i * 250), 0, 1, 7, ...new Array(2000).fill(0x11)];
+      sendAudioData(block);
     }
 
     // Real device signals end-of-transfer with AUDIO_COMPLETE after the last
@@ -144,23 +154,38 @@
     send(data) {
       const arr = Array.from(data);
       allWrites.push(arr);
-      const hasRequestAudio = arr.some((b, i) =>
-        b === CMD.REQUEST_AUDIO && i >= 10 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
-      );
-      if (hasRequestAudio) setTimeout(sendMockTransferData, 10);
-
-      const loadFileIdx = arr.findIndex((b, i) =>
-        b === CMD.LOAD_FILE && i >= 10 && arr[i - 2] === TE_CMD.PRODUCT_SPECIFIC
-      );
-      if (loadFileIdx >= 0) {
-        setTimeout(() => {
-          const argsStart = loadFileIdx + 1;
-          const argsEnd = arr.indexOf(SYSEX.END, argsStart);
-          const rawArgs = arr.slice(argsStart, argsEnd >= 0 ? argsEnd : arr.length);
-          const decoded = new TextDecoder().decode(new Uint8Array(rawArgs));
-          const parts = decoded.split('\0').filter(Boolean);
-          if (parts.length >= 2) sendTrackEvent(parts[0], parts[1], 48000, 480000, 1);
-        }, 50);
+      const index = arr.indexOf(SYSEX.START) + 8;
+      if (arr[index] === TE_CMD.GREETING) {
+        respond(arr, new TextEncoder().encode('product:TP-7;sw_version:1.1.11'));
+      }
+      if (arr[index] === TE_CMD.PRODUCT_SPECIFIC) {
+        const packed = arr.slice(index + 1, arr.indexOf(SYSEX.END)).filter(n => n < 128);
+        const raw = [];
+        for (let i = 0; i < packed.length; i++) {
+          if (i % 8 === 0) continue;
+          const flags = packed[i - (i % 8)];
+          raw.push(packed[i] | (((flags >> (i % 8 - 1)) & 1) << 7));
+        }
+        if (raw[0] === CMD.START_SESSION && confirmSession) {
+          setTimeout(() => respond(arr, [CMD.SESSION_ACTIVE, 1]), 5);
+        }
+        if (raw[0] === CMD.ENTER_FILE_TRANSFER) {
+          setTimeout(() => respond(arr, openStatus ? [] : [CMD.FILE_TRANSFER_ACTIVE, 1], openStatus), openDelay);
+        }
+        if (raw[0] === CMD.SET_POSITION) respond(arr, []);
+        if (raw[0] === CMD.STOP_PLAYBACK) respond(arr, [CMD.PLAYBACK_STATE, 0]);
+        if (raw[0] === CMD.START_PLAYBACK) respond(arr, [CMD.PLAYBACK_STATE, 1]);
+        if (raw[0] === CMD.QUIT_FILE_TRANSFER) respond(arr, [CMD.FILE_TRANSFER_ACTIVE, 0]);
+        if (raw[0] === CMD.ABORT_AUDIO) respond(arr, [CMD.AUDIO_COMPLETE, 1]);
+        if (raw[0] === CMD.REQUEST_AUDIO && raw.length === 9) {
+          respond(arr, []);
+          setTimeout(() => sendMockTransferData(raw), 10);
+        }
+        if (raw[0] === CMD.LOAD_FILE && raw.length >= 5 && confirmLoad) {
+          respond(arr, []);
+          const [folder, file] = new TextDecoder().decode(Uint8Array.from(raw.slice(1))).split('\0');
+          if (folder && file) setTimeout(() => sendTrackEvent(folder, file, 48000, 480000, 1), 50);
+        }
       }
     }
   };
@@ -186,6 +211,11 @@
 
   window.__midiMock = {
     allWrites,
+    respond,
+    set openDelay(value) { openDelay = value; },
+    set openStatus(value) { openStatus = value; },
+    set confirmSession(value) { confirmSession = value; },
+    set confirmLoad(value) { confirmLoad = value; },
     sendTrackEvent,
     sendAudioData,
     resetWrites() { allWrites.length = 0; },

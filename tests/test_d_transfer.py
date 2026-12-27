@@ -16,16 +16,18 @@ def ready_page(page):
 
 
 def test_transfer_starts(ready_page):
+    ready_page.evaluate("__bleMock.customTransferData = []")
     ready_page.click("#transfer-btn")
-    ready_page.wait_for_timeout(200)
+    ready_page.wait_for_function("() => __bleMock.allWrites.some(w => w[3 + 10] === 0x46)")
     text = get_element_text(ready_page, "#transfer-btn")
     assert "Transfer" in text or "KB" in text or "%" in text
     assert is_disabled(ready_page, "#transfer-btn")
 
 
 def test_transfer_freezes_controls(ready_page):
+    ready_page.evaluate("__bleMock.customTransferData = []")
     ready_page.click("#transfer-btn")
-    ready_page.wait_for_timeout(200)
+    ready_page.wait_for_function("() => __bleMock.allWrites.some(w => w[3 + 10] === 0x46)")
 
     assert is_disabled(ready_page, "#tp7-play-btn")
     assert is_disabled(ready_page, "#tp7-stop-btn")
