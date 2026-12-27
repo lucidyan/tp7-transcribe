@@ -12,13 +12,28 @@ let access;
 let attempt = 0;
 let connecting = false;
 
+const transport = document.getElementById('transport-select');
+const tabs = document.querySelectorAll('.conn-tab[data-transport]');
+for (const tab of tabs) {
+    tab.onclick = () => {
+        transport.value = tab.dataset.transport;
+        transport.dispatchEvent(new Event('change'));
+    };
+}
+
 function updatePicker() {
+    // The tabs mirror the select, which the rest of the app reads and disables.
+    for (const tab of tabs) {
+        tab.classList.toggle('active', tab.dataset.transport === transport.value);
+        tab.disabled = transport.disabled || transport.querySelector(`[value="${tab.dataset.transport}"]`).disabled;
+    }
     picker.classList.toggle('hidden', elements.transportSelect.value !== 'usb' ||
         (inputSelect.options.length <= 1 && outputSelect.options.length <= 1));
     inputSelect.disabled = outputSelect.disabled = connecting || !!state.characteristic;
 }
 
-document.getElementById('transport-select').addEventListener('change', updatePicker);
+transport.addEventListener('change', updatePicker);
+window.addEventListener('load', updatePicker);
 document.addEventListener('tp7-controls', updatePicker);
 
 function fillSelector(select, ports) {
