@@ -68,10 +68,18 @@ h1 span {
     color: var(--accent);
 }
 
-.subtitle {
-    color: var(--text-dim);
+/* Two apps, one switch: the current app is the lit half */
+.app-switch {
+    display: inline-flex;
+    align-self: center;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
     font-size: 0.75rem;
 }
+.app-switch > * { padding: 3px 10px; color: var(--text-dim); text-decoration: none; }
+.app-switch [aria-current] { background: var(--accent); color: var(--bg); }
+.app-switch a:hover, .app-switch a:focus-visible { color: var(--text); background: var(--surface-hover); }
 
 /* Sections */
 .section {
@@ -274,10 +282,6 @@ button.primary:active:not(:disabled) {
     color: var(--text-dim);
     text-align: center;
     line-height: 1.25;
-}
-
-.legal-footer a {
-    color: inherit;
 }
 
 /* TP-7 Player */
