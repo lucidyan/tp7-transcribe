@@ -364,7 +364,10 @@ function initTransportAvailability() {
         // Insecure origins (plain http on a non-localhost host) hide both APIs in
         // every browser — say so instead of blaming browser support.
         warnings.push(window.isSecureContext
-            ? 'This browser supports neither Web Bluetooth nor Web MIDI. On iOS, open this page in Bluefy, or enable the beacio extension in Safari and reload. On Android or desktop, use Chrome or Edge.'
+            ? 'This browser supports neither Web Bluetooth nor Web MIDI. On iOS, open this page in ' +
+              '<a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055" target="_blank" rel="noopener">Bluefy</a> or enable ' +
+              '<a href="https://apps.apple.com/tt/app/beacio/id6761301368" target="_blank" rel="noopener">beacio</a> in Safari and reload. ' +
+              'On Android or desktop, try Chrome or Edge.'
             : 'This page is not served over HTTPS, so the browser hides Web Bluetooth and Web MIDI. Open it via https:// (or localhost).');
     } else if (!bluetoothAvailable) {
         warnings.push('Bluetooth unavailable; use USB MIDI in Chrome/Edge if your TP-7 is wired.');
@@ -374,7 +377,8 @@ function initTransportAvailability() {
 
     if (elements.transportWarning && elements.transportWarningText) {
         elements.transportWarning.classList.toggle('hidden', warnings.length === 0);
-        elements.transportWarningText.textContent = warnings.join(' ');
+        // Fixed strings from this function only, so markup is safe here.
+        elements.transportWarningText.innerHTML = warnings.join(' ');
     }
 
     elements.connectBtn.disabled = !bluetoothAvailable && !usbMidiAvailable;

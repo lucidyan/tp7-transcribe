@@ -68,14 +68,14 @@ Older path-only transcripts remain available in the file browser when disconnect
 | Chrome/Edge/Brave (Desktop) | Bluetooth + USB MIDI |
 | Chrome (Android) | Bluetooth |
 | [Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055) (iOS) | Bluetooth |
-| Safari (iOS) + [beacio](https://apps.apple.com/tt/app/beacio/id6761301368) | Web Bluetooth via extension, untested with a TP-7 |
+| Safari (iOS) + [beacio](https://apps.apple.com/tt/app/beacio/id6761301368) | Bluetooth via the Safari extension |
 | Firefox | No Web Bluetooth; USB MIDI with SysEx supported (FF 108+, untested) |
 | Safari without extensions, Chrome/Edge/Firefox on iOS | No Web Bluetooth or Web MIDI |
 
 ### Bluetooth on iPhone and iPad
 
 - **[Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055)** — open the transcriber in the Bluefy browser.
-- **[beacio](https://apps.apple.com/tt/app/beacio/id6761301368)** — install the app, enable its Safari extension and allow access to the transcriber site. Open the HTTPS page in a regular Safari tab and reload it. [Setup guide](https://beacio.com/setup). This option still needs testing with a TP-7.
+- **[beacio](https://apps.apple.com/tt/app/beacio/id6761301368)** — install the app, enable its Safari extension and allow access to the transcriber site. Open the HTTPS page in a regular Safari tab and reload it. [Setup guide](https://beacio.com/setup).
 
 Choose **Bluetooth** and tap **Connect**. Both options use Bluetooth LE. USB requires [Web MIDI](https://caniuse.com/midi), which these options do not add.
 
