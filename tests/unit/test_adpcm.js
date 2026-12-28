@@ -7,8 +7,7 @@ import { readFileSync } from 'node:fs';
 import { decodeADPCM, decodeAdpcmBlock, createWavBlob } from '../../js/lib/adpcm.js';
 import { PKT } from '../../js/lib/constants.js';
 
-// Golden vectors captured by running the device's OWN native decoder
-// (reference output) on real + synthetic ADPCM blocks.
+// Golden vectors: reference decoder output for real + synthetic ADPCM blocks.
 // These lock our JS decoder to byte-for-byte parity with the original.
 const golden = JSON.parse(readFileSync(new URL('./fixtures/adpcm_golden.json', import.meta.url), 'utf8'));
 
@@ -20,9 +19,9 @@ function message(offset, predictorBE, stepIndex, data) {
     ]);
 }
 
-describe('decodeAdpcmBlock — byte-identical to the device native decode', () => {
+describe('decodeAdpcmBlock — byte-identical to the reference decoder', () => {
     for (const [name, vec] of Object.entries(golden)) {
-        it(`matches native output for "${name}" (${vec.pcm.length} samples)`, () => {
+        it(`matches reference output for "${name}" (${vec.pcm.length} samples)`, () => {
             const out = [];
             decodeAdpcmBlock(vec.block, 0, out);
             assert.deepEqual(out, vec.pcm);

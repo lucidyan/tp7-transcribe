@@ -407,8 +407,7 @@ If audio may have started, request ABORT_AUDIO on cancellation. Send QUIT_FILE_T
 
 ### ADPCM Decoding
 
-Verified byte-for-byte against the device's own native decoder (reference output
-). Each block is decoded **independently**:
+Verified byte-for-byte against reference decoder output. Each block is decoded **independently**:
 
 - **Block header (3 bytes):** `predictor` as a signed int16 **BIG-ENDIAN**, then the
   `stepIndex` byte. State is taken from this header per block — NOT reset to zero.

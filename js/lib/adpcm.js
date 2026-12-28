@@ -26,8 +26,8 @@ const INITIAL_SAMPLE_CAPACITY = 65536;  // 4s at 16kHz; grows by doubling
 /**
  * Decode one self-contained DVI/IMA ADPCM block, appending samples to `out`.
  *
- * Layout is byte-for-byte the device's native decoder (reference output,
- * verified identical on hardware): a 3-byte header — predictor as a signed int16
+ * Layout is standard DVI/IMA ADPCM, checked byte-for-byte against reference
+ * output: a 3-byte header — predictor as a signed int16
  * BIG-ENDIAN, then the step index — followed by 4-bit nibbles, two samples per
  * byte, HIGH nibble first.
  * @param {Uint8Array|number[]} buf
@@ -87,7 +87,7 @@ export function normalizeSamples(samples) {
  * Transport-agnostic. The device sends a sequence of logical AUDIO_DATA messages,
  * each one `[4-byte sample offset][independent ADPCM block]`. The block carries its
  * own predictor/step header, so each is decoded with fresh codec state — matching the
- * device's native per-block decode. The transports differ only in framing:
+ * reference per-block decode. The transports differ only in framing:
  *   - USB MIDI: each message arrives as one AUDIO_DATA SysEx → an 'audio_block' packet.
  *   - BLE: a message is split across one DATA_FIRST (start) + N DATA_CONT (continue) packets.
  * Each message's 4-byte offset states which sample its block starts at; a mismatch
