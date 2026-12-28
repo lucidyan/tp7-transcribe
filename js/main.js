@@ -8,7 +8,7 @@ import { elements, initElements, log, sleep } from './ui.js';
 import { state } from './state.js';
 import { updateButtonStates, connect, disconnect, tp7Play, tp7Pause, tp7Stop, tp7SeekTo, tp7MuteDevice, setPreviewCallbacks, setFileListRefreshCallback, startSessionKeepalive, stopSessionKeepalive } from './ble.js';
 import { connectUsb } from './usb-midi.js';
-import { transcribe, cancelTranscription, displayTranscription, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
+import { transcribe, cancelTranscription, displayTranscription, displaySavedTranscription, reportInterruptedRun, downloadWav, setWordSeekCallback, initCopyButtons } from './transcribe.js';
 import { runTransfer, initTransfer } from './transfer.js';
 import { createProviderSettingsController } from './provider-settings.js';
 import { initPreviewController } from './preview-controller.js';
@@ -144,6 +144,9 @@ function createTranscribeHandler(providerSettingsController) {
         const samplesSnapshot = state.transferredSamples;
         const wavBlobSnapshot = state.lastWavBlob;
 
+        // Left playing, the recorder runs on into the next take and drops this selection mid-transcription.
+        if (state.characteristic && state.tp7Playing) await tp7Pause().catch(err => log(err.message, 'error'));
+
         state.transcribing = true;
         updateButtonStates();
 
@@ -164,6 +167,9 @@ function createTranscribeHandler(providerSettingsController) {
                 return;
             }
         }
+        // Pressing Transcribe asks to see this take's new result, even while an earlier
+        // transcript of the same path is on screen. Otherwise the old one would stay.
+        if (state.selection === take.key) state.transcriptKey = null;
         const startTime = Date.now();
         // Fixed label width: animated dots made the button reflow/jump on mobile
         const timer = setInterval(() => {
@@ -180,9 +186,13 @@ function createTranscribeHandler(providerSettingsController) {
             // Keep the TP-7 session alive while the (long) API call runs
             startSessionKeepalive();
             const result = await transcribe(wavBlobSnapshot, providers, take.key);
-            if (result) {
+            const saved = transcriptions[take.key]?.text;
+            if (result && (result.text || !saved)) {
                 await displayTranscription(result, samplesSnapshot, take);
                 refreshFileList();
+            } else if (saved && (!state.characteristic || state.selection === take.key)) {
+                // Cancelled, failed or empty: the saved transcript was never replaced, so put it back on screen.
+                displaySavedTranscription(transcriptions[take.key], take.key);
             }
         } catch (error) {
             log(`Error: ${error.message}`, 'error');
@@ -387,6 +397,7 @@ function initTransportAvailability() {
 
 async function initApp() {
     initElements();
+    reportInterruptedRun();
     initTransportAvailability();
 
     const providerSettingsController = createProviderSettingsController();

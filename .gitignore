@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local-only private material (internal docs, experiments, device captures)
 .private/
+
+# Manual in-browser model checks and local model copies (dev only)
+tests/manual/

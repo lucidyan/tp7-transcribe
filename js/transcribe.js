@@ -5,7 +5,10 @@ import { ADPCM } from './lib/constants.js';
 import { elements, log, formatTime } from './ui.js';
 import { state } from './state.js';
 import { loadApiKey } from './providers.js';
+import { ADAPTERS } from './lib/asr-adapters.js';
 import { saveTranscription, loadTranscriptions } from './storage.js';
+import { transcribeInBrowser } from './browser-asr.js';
+import { speakerText } from './lib/diarize.js';
 
 const MIN_MARKER_WIDTH_PCT = 0.5;
 const COPIED_FEEDBACK_MS = 2000;
@@ -27,13 +30,13 @@ export function cancelTranscription() {
 // Rebuild the TP-7 timeline markers from state.timelineWords, which may be
 // denser than the text spans (word-level vs segment-level) — the preview
 // controller matches markers by TIME over state.timelineWords, not by index.
-function renderTimelineMarkers(items, duration) {
+function renderTimelineMarkers(items, duration, kind = 'tp7-word') {
     if (!elements.tp7Words) return;
     elements.tp7Words.innerHTML = '';
     if (!duration || !Array.isArray(items) || items.length === 0) return;
     items.forEach((item) => {
-        const marker = document.createElement('div');
-        marker.className = 'tp7-word';
+        const marker = paint(document.createElement('div'), item);
+        marker.className = kind + (marker.className ? ' ' + marker.className : '');
         marker.style.left = (item.start / duration * 100) + '%';
         marker.style.width = Math.max(MIN_MARKER_WIDTH_PCT, ((item.end - item.start) / duration * 100)) + '%';
         elements.tp7Words.appendChild(marker);
@@ -111,6 +114,56 @@ export async function transcribe(wavBlob, providers, takeKey) {
         log('No endpoint configured', 'error');
         return null;
     }
+    if (endpoint.startsWith('browser:')) {
+        // No upload and no key: the model runs on this machine's GPU.
+        log(`Transcribing via ${providers[providerId].name}...`);
+        const name = providers[providerId].name.split(' · ').slice(0, 2).join(' · ');
+        // Every step goes to the log and, as the latest one, to the line under the buttons.
+        const status = text => {
+            log(text);
+            showProgress(`${name} — ${text}`);
+            // A phone can kill the page for memory without any error. The last step survives the reload.
+            try { localStorage.setItem(LAST_STEP, text); } catch { /* storage full or blocked: only the hint is lost */ }
+        };
+        try {
+            currentAbort = new AbortController();
+            // The text on screen is the new model's from the first piece: the line under it names that model.
+            streaming = { key: takeKey, text: '', provider: { name: providers[providerId].name, endpoint, params } };
+            const result = await transcribeInBrowser(wavBlob, {
+                language: params.language || 'auto',
+                speakers: params.speakers !== false,
+                model: params.model || 'auto',
+                device: params.device || 'auto',
+                threads: params.threads,
+                cap: params.cap,
+                runtime: params.runtime
+            }, currentAbort.signal, status, segments => {
+                // Text appears as each piece is recognized; speakers and click-to-seek arrive with the final result.
+                streaming.text = segments.map(s => s.text).join(' ');
+                showStreaming(takeKey);
+            }, (ranges, duration) => {
+                // Where the voice detector heard speech, drawn at once; words replace it when they arrive.
+                streaming.speech = [ranges, duration];
+                if (!takeKey || showingTake(takeKey)) renderTimelineMarkers(ranges, duration, 'tp7-word speech');
+            });
+            if (!result.segments.length) log('No speech found in this recording', 'error');
+            log(`Done: ${result.segments.length} segments, ${result.words?.length || 0} words`, 'success');
+            result._provider = { id: providerId, name: providers[providerId].name, endpoint, keyHeader, params };
+            return result;
+        } catch (err) {
+            const cancelled = err.name === 'AbortError';
+            log(cancelled ? 'Transcription cancelled' : `${err.name}: ${err.message}`, 'error');
+            showTranscriptionError(cancelled ? 'Transcription cancelled' : `Transcription failed: ${err.message}`, takeKey);
+            // The grey "speech found here" marks belong to the run that just ended.
+            if (!takeKey || showingTake(takeKey)) renderTimelineMarkers([], 0);
+            return null;
+        } finally {
+            currentAbort = null;
+            streaming = null;
+            showProgress();
+            localStorage.removeItem(LAST_STEP); // ended one way or another with the page still alive
+        }
+    }
     const endpointUrl = parseAllowedEndpoint(endpoint);
     if (!endpointUrl) return null;
 
@@ -153,24 +206,34 @@ export async function transcribe(wavBlob, providers, takeKey) {
         currentAbort = new AbortController();
         const t0 = Date.now();
         log(`Uploading audio (${(wavBlob.size / 1048576).toFixed(1)} MB) to ${endpointUrl.host}…`);
-        const response = await fetch(endpoint, {
-            method: 'POST',
-            headers,
-            body: formData,
-            redirect: 'error',
-            signal: currentAbort.signal
-        });
-        const took = Math.round((Date.now() - t0) / 1000);
+        // A cloud provider reports nothing until it answers: say where the audio went and that we wait.
+        showProgress(`${providers[providerId].name} — ${(wavBlob.size / 1048576).toFixed(1)} MB sent to ${endpointUrl.host}, waiting for the answer`);
+        let result;
+        const adapter = ADAPTERS[providers[providerId].adapter];
+        if (adapter) {
+            result = await adapter({ audio: wavBlob, endpoint: endpoint.replace(/\/+$/, ''), apiKey, params,
+                signal: currentAbort.signal });
+            log(`Done in ${Math.round((Date.now() - t0) / 1000)}s`, 'success');
+        } else {
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers,
+                body: formData,
+                redirect: 'error',
+                signal: currentAbort.signal
+            });
+            const took = Math.round((Date.now() - t0) / 1000);
 
-        if (!response.ok) {
-            const errText = await response.text().catch(() => '');
-            log(`Server rejected after ${took}s — HTTP ${response.status}: ${errText.slice(0, 200)}`, 'error');
-            showTranscriptionError(`Transcription failed: HTTP ${response.status}`, takeKey);
-            return null;
+            if (!response.ok) {
+                const errText = await response.text().catch(() => '');
+                log(`Server rejected after ${took}s — HTTP ${response.status}: ${errText.slice(0, 200)}`, 'error');
+                showTranscriptionError(`Transcription failed: HTTP ${response.status}`, takeKey);
+                return null;
+            }
+
+            log(`Server accepted, done in ${took}s (HTTP ${response.status}) — parsing result…`, 'success');
+            result = await response.json();
         }
-
-        log(`Server accepted, done in ${took}s (HTTP ${response.status}) — parsing result…`, 'success');
-        const result = await response.json();
         // whisper.cpp nests word timestamps inside each segment; OpenAI/ElevenLabs
         // return them flat. Surface nested words as a top-level `words` array so the
         // word-level timeline density / click-to-seek path works for every provider.
@@ -203,6 +266,89 @@ export async function transcribe(wavBlob, providers, takeKey) {
     } finally {
         // A settled request must not be abortable later (e.g. by batch Stop)
         currentAbort = null;
+        showProgress();
+    }
+}
+
+// One colour per speaker, shared by the timeline, the text and the summary. The first is the app's accent.
+const SPEAKER_COLORS = ['var(--accent)', '#4fc3f7', '#aed581', '#ba68c8', '#ffd54f', '#f06292'];
+
+/** Tint an element with its speaker's colour. Items without a speaker keep the stylesheet's look. */
+function paint(el, item) {
+    if (!Number.isInteger(item.speaker)) return el;
+    el.style.setProperty('--speaker', SPEAKER_COLORS[item.speaker % SPEAKER_COLORS.length]);
+    el.classList.add('spoken');
+    return el;
+}
+
+// The in-browser transcription now running: its take and the text recognized so far.
+let streaming = null;
+
+const LAST_STEP = 'tp7-asr-last-step';
+
+/** Called once at start-up: if the last local transcription never ended, say at which step the page went away. */
+export function reportInterruptedRun() {
+    const step = localStorage.getItem(LAST_STEP);
+    if (!step) return;
+    localStorage.removeItem(LAST_STEP);
+    log(`The page was closed or reloaded during the last local transcription. Last step: ${step}`, 'error');
+}
+
+/** One visible line under the buttons: which model is working and on what. Empty when idle. */
+function showProgress(text = '') {
+    const el = document.getElementById('transcribe-status');
+    if (el) el.textContent = text;
+}
+
+/**
+ * Show the running transcription's text so far, if `key` is its take and that take is on screen.
+ * Also called when the user comes back to the take, so the unfinished text returns instead of a saved one.
+ * @returns {boolean} whether it was shown
+ */
+export function showStreaming(key) {
+    if (!streaming || streaming.key !== key || (key && !showingTake(key))) return false;
+    renderSpeakerStats([]);
+    updateProviderMeta(streaming.provider);
+    // What is on screen is the unfinished text: Copy, playback highlight and the timeline must not
+    // keep working from the previous transcript's words.
+    state.transcriptionText = streaming.text;
+    state.words = [];
+    state.timelineWords = [];
+    renderTimelineMarkers(...(streaming.speech || [[], 0]), 'tp7-word speech');
+    elements.transcriptionEl.textContent = streaming.text + ' …';
+    elements.transcriptionEl.scrollTop = elements.transcriptionEl.scrollHeight;
+    elements.resultSection.classList.remove('hidden');
+    return true;
+}
+
+/** A label on its own line wherever the speaker changes. Providers without speakers leave the field out. */
+function appendSpeaker(item, previous) {
+    if (!Number.isInteger(item.speaker) || item.speaker === previous?.speaker) return;
+    const label = document.createElement('span');
+    label.className = 'speaker';
+    label.textContent = 'Speaker ' + (item.speaker + 1);
+    elements.transcriptionEl.appendChild(paint(label, item));
+}
+
+/** A small line above the text: who spoke for how long. Empty when the transcript has no speakers. */
+function renderSpeakerStats(items) {
+    let el = document.getElementById('speaker-stats');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'speaker-stats';
+        el.className = 'speaker-stats';
+        elements.transcriptionEl.parentNode.insertBefore(el, elements.transcriptionEl);
+    }
+    el.replaceChildren();
+    const spoke = new Map();
+    for (const item of items) {
+        if (Number.isInteger(item.speaker)) spoke.set(item.speaker, (spoke.get(item.speaker) || 0) + item.end - item.start);
+    }
+    const total = [...spoke.values()].reduce((a, b) => a + b, 0);
+    for (const [speaker, seconds] of [...spoke].sort((a, b) => a[0] - b[0])) {
+        const entry = paint(document.createElement('span'), { speaker });
+        entry.textContent = `Speaker ${speaker + 1} · ${formatTime(seconds)} · ${Math.round(seconds / total * 100)}%`;
+        el.appendChild(entry);
     }
 }
 
@@ -233,6 +379,7 @@ export async function displayTranscription(result, samples, take) {
             state.words = [];
             state.timelineWords = [];
             elements.transcriptionEl.textContent = 'No transcription available';
+            renderSpeakerStats([]);
         }
         return;
     }
@@ -276,8 +423,9 @@ export async function displayTranscription(result, samples, take) {
     if (segments.length > 0) {
         // Display segments with punctuation
         segments.forEach((seg, i) => {
-            const span = document.createElement('span');
-            span.className = 'word segment';
+            appendSpeaker(seg, segments[i - 1]);
+            const span = paint(document.createElement('span'), seg);
+            span.classList.add('word', 'segment');
             span.textContent = (seg.text || '').trim() + ' ';
             span.dataset.index = i;
             span.dataset.start = seg.start;
@@ -308,6 +456,7 @@ export async function displayTranscription(result, samples, take) {
     }
 
     renderTimelineMarkers(state.timelineWords, duration);
+    renderSpeakerStats(state.words);
 
     elements.resultSection.classList.remove('hidden');
 
@@ -342,7 +491,8 @@ function generateSRT(items) {
     if (!items || items.length === 0) return state.transcriptionText || '';
     let n = 0;
     return items.filter(item => (item.text || item.word || '').trim()).map(item => {
-        const text = (item.text || item.word || '').trim();
+        const text = (Number.isInteger(item.speaker) ? `Speaker ${item.speaker + 1}: ` : '') +
+            (item.text || item.word || '').trim();
         return `${++n}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${text}`;
     }).join('\n\n');
 }
@@ -377,7 +527,9 @@ async function copyActive() {
     } else if (activeFormat === 'json') {
         content = await generateJSON();
     } else {
-        content = state.transcriptionText;
+        // Speaker labels are built for the clipboard only and never stored in the text.
+        content = state.words?.some(w => Number.isInteger(w.speaker))
+            ? speakerText(state.words) : state.transcriptionText;
     }
     await navigator.clipboard.writeText(content);
     updateCopyLabel('Copied!');
@@ -432,7 +584,9 @@ function updateProviderMeta(provider) {
     const parts = [provider.name];
     if (provider.params?.model) parts.push(provider.params.model);
     if (provider.endpoint) {
+        // An in-browser provider has no host: nothing to add, and no dangling separator.
         try { parts.push(new URL(provider.endpoint).hostname); } catch { /* skip */ }
+        if (!parts.at(-1)) parts.pop();
     }
     el.textContent = parts.join(' · ');
 }
@@ -443,7 +597,8 @@ function updateProviderMeta(provider) {
  */
 export function displaySavedTranscription(data, key) {
     state.transcriptKey = data.text ? key : null;
-    state.transcriptionText = data.text || '';
+    // Earlier builds stored the labels inside the text.
+    state.transcriptionText = (data.text || '').replace(/^Speaker \d+: /gm, '');
     // Defensive: imported data may carry words of the wrong type
     state.words = Array.isArray(data.words)
         ? data.words.filter(w => w && typeof w === 'object')
@@ -457,11 +612,13 @@ export function displaySavedTranscription(data, key) {
     const matchesRecorder = !state.characteristic || key === state.selection;
     renderTimelineMarkers(matchesRecorder ? state.timelineWords : [], data.duration || state.tp7FileDuration);
 
+    renderSpeakerStats(matchesRecorder ? state.words : []);
     elements.transcriptionEl.innerHTML = '';
     if (matchesRecorder && state.words.length > 0) {
         state.words.forEach((item, i) => {
-            const span = document.createElement('span');
-            span.className = 'word';
+            appendSpeaker(item, state.words[i - 1]);
+            const span = paint(document.createElement('span'), item);
+            span.classList.add('word');
             span.textContent = (item.text || item.word || '').trim() + ' ';
             span.dataset.index = i;
             span.dataset.start = item.start;

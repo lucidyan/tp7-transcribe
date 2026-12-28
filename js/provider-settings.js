@@ -20,7 +20,8 @@ const STORAGE = {
     encryptedApiKeySuffix: '_api_key_enc'
 };
 
-const DEFAULT_PROVIDER_ID = Object.keys(BUILTIN_PROVIDERS)[0] || 'elevenlabs';
+// Used only until the user picks a provider: a saved choice always wins.
+const DEFAULT_PROVIDER_ID = 'browser-whisper';
 
 const modalFields = {
     id: 'newProviderId',
@@ -68,6 +69,8 @@ export function createProviderSettingsController() {
         const providerId = elements.providerSelect.value;
         const config = providers[providerId];
         if (!config) return;
+        // Visible with the block collapsed: which model the next Transcribe will use.
+        document.getElementById('settings-current').textContent = config.name;
 
         if (config.info) {
             elements.providerInfoEl.textContent = config.info;
@@ -246,7 +249,17 @@ export function createProviderSettingsController() {
 
         const testBtn = document.getElementById('testProviderBtn');
         if (testBtn) testBtn.addEventListener('click', async () => {
+            if (providers[elements.providerSelect.value]?.adapter) {
+                log('No quick test for this provider — run a transcription to check the key', 'error');
+                return;
+            }
             const endpoint = elements.endpointInput.value.trim();
+            if (endpoint.startsWith('browser:')) {
+                const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+                log(adapter ? 'WebGPU is available — the model loads on the first transcription'
+                    : 'No WebGPU here — the smaller model will run on the processor, slowly', adapter ? 'success' : 'error');
+                return;
+            }
             // Same HTTPS/localhost policy as the real send in transcribe()
             const endpointUrl = parseAllowedEndpoint(endpoint);
             if (!endpointUrl) return;
@@ -325,9 +338,7 @@ export function createProviderSettingsController() {
         renderProviderSelect();
 
         const savedProvider = localStorage.getItem(STORAGE.selectedProvider);
-        if (savedProvider && providers[savedProvider]) {
-            elements.providerSelect.value = savedProvider;
-        }
+        elements.providerSelect.value = providers[savedProvider] ? savedProvider : DEFAULT_PROVIDER_ID;
 
         await loadProviderSettings();
     }

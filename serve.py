@@ -11,14 +11,64 @@ PORT = int(os.environ.get('PORT', '8443'))
 class DevHandler(http.server.SimpleHTTPRequestHandler):
     """Injects build timestamp into app.js for local dev."""
 
-    def do_GET(self):
+    def end_headers(self):
+        # Cross-origin isolation: without these two headers the browser gives the page no shared memory,
+        # and the in-browser speech model runs on one processor thread instead of several.
+        # A static host that cannot send them (GitHub Pages) still works: WebGPU is unaffected, the processor path is slower.
+        # Anything under /noiso/ is the same site without the headers, for trying a page with no shared memory.
+        if not getattr(self, 'plain', False):
+            self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+            self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
+        # A dev server must never hand out yesterday's script: Safari otherwise reuses cached modules and workers.
+        if 'Cache-Control' not in getattr(self, '_headers_buffer', [b''])[-1].decode('latin-1', 'ignore'):
+            self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+    def setup(self):
+        # See the note where the listening socket is wrapped. A connection that never completes the
+        # handshake only costs its own thread, and gives up after a while.
+        self.request.settimeout(30)
+        try:
+            self.request.do_handshake()
+        except (ssl.SSLError, OSError):
+            pass  # the read that follows fails and closes this connection
+        self.request.settimeout(None)
+        super().setup()
+
+    def do_POST(self):
+        # Dev only: a test page reports its progress here, so a run on a phone can be followed from the
+        # computer even when the phone kills the page. Off unless TP7_REPORT_FILE names a file to append to.
+        self.plain = self.path.startswith('/noiso/')
+        target = os.environ.get('TP7_REPORT_FILE')
+        body = self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 20000))
+        if target and self.path.rstrip('/').endswith('/__report'):
+            with open(target, 'a') as f:
+                f.write(datetime.now().strftime('%H:%M:%S ') + body.decode('utf-8', 'replace').replace('\n', ' | ') + '\n')
+        self.send_response(204)
+        self.end_headers()
+
+    def denied(self):
         from posixpath import normpath
         from urllib.parse import unquote
         # Lowercase: macOS filesystem is case-insensitive, so /key.PeM would
         # otherwise bypass the deny check and serve the private key.
         clean = normpath(unquote(self.path.split('?', 1)[0].split('#', 1)[0])).lower()
-        parts = clean.split('/')
-        if any(p.startswith('.') for p in parts if p) or clean.endswith('.pem'):
+        return any(p.startswith('.') for p in clean.split('/') if p) or clean.endswith('.pem')
+
+    def do_HEAD(self):
+        self.plain = self.path.startswith('/noiso/')
+        if self.plain:
+            self.path = self.path[6:]
+        if self.denied():
+            self.send_error(404)
+            return
+        return super().do_HEAD()
+
+    def do_GET(self):
+        self.plain = self.path.startswith('/noiso/')
+        if self.plain:
+            self.path = self.path[6:]
+        if self.denied():
             self.send_error(404)
             return
 
@@ -69,7 +119,9 @@ httpd = DevServer(server_address, DevHandler)
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain('cert.pem', 'key.pem')
-httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+# The handshake is left to each connection's own thread (DevHandler.setup). Done here, on accept, one
+# connection that a browser opens and leaves idle would hold up every request behind it.
+httpd.socket = context.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
 
 print(f"TP-7 Transcriber running on https://{HOST}:{PORT}")
 print("(Accept the self-signed certificate warning in your browser)")

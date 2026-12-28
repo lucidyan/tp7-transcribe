@@ -108,10 +108,18 @@ def browser_instance(_playwright):
             "--ignore-certificate-errors",
             "--allow-insecure-localhost",
             "--autoplay-policy=no-user-gesture-required",
+            # Lets a full Chrome build reach the real GPU when headless (live in-browser speech tests).
+            "--enable-unsafe-webgpu",
         ],
     )
     yield browser
     browser.close()
+
+
+# Most tests exercise the cloud path, so they start as a user who already chose ElevenLabs.
+# The app's own default (the in-browser model) is checked by test_default_provider_runs_in_the_browser.
+CLOUD_USER = ("if (!sessionStorage.getItem('tp7-test-app-default') && localStorage.getItem('provider') === null) "
+              "localStorage.setItem('provider', 'elevenlabs');")
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +149,7 @@ def page(context):
     pg.add_init_script(path=str(MOCK_DIR / "ble_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "midi_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(script=CLOUD_USER)
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
 
     pg.goto(APP_URL, wait_until="networkidle")
@@ -165,6 +174,7 @@ def page_no_ble(context):
     # Inject MIDI + fetch + audio mocks, explicitly remove bluetooth
     pg.add_init_script(path=str(MOCK_DIR / "midi_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(script=CLOUD_USER)
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
     pg.add_init_script(script='Object.defineProperty(navigator, "bluetooth", { value: undefined, writable: true, configurable: true });')
 
@@ -183,6 +193,7 @@ def page_no_midi(context):
 
     pg.add_init_script(path=str(MOCK_DIR / "ble_mock.js"))
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(script=CLOUD_USER)
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
     pg.add_init_script(script='Object.defineProperty(navigator, "requestMIDIAccess", { value: undefined, writable: true, configurable: true });')
 
@@ -331,6 +342,7 @@ def real_page(real_browser_context):
 
     # Inject fetch + audio mocks only (real BLE)
     pg.add_init_script(path=str(MOCK_DIR / "fetch_mock.js"))
+    pg.add_init_script(script=CLOUD_USER)
     pg.add_init_script(path=str(MOCK_DIR / "audio_mock.js"))
 
     pg.goto(APP_URL, wait_until="networkidle")

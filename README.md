@@ -6,6 +6,8 @@ Web app for transferring audio from [Teenage Engineering TP-7](https://teenage.e
 
 - Connect over Bluetooth or USB MIDI and wait for the active session. Disconnect before changing transport. The file list includes both saved transcripts and recordings seen in this session.
 - Transfer downloads the first track of the selected take as a 16 kHz mono speech preview. Download it as WAV or transcribe it. A cancelled transfer resumes from the last complete second within the same file and session.
+- For transcription without a cloud service, pick **In browser · Whisper** in Settings; it is the default. It runs inside the page, needs no API key, skips silence, times every word and labels speakers. It picks the model for the device, or you pick one yourself (turbo, small or base, next to it in the list). Models download once, each pinned to a fixed commit. With `"language": "auto"` it detects one language per recording, so set the language for recordings that mix two. See [Where to run the in-browser model](#where-to-run-the-in-browser-model).
+- The live test of these providers is opt-in, see `tests/test_v_browser_asr.py`.
 - See [protocol notes](docs/MIDI_SYSEX.md) for the stock 1.1.11 commands. Hardware validation is pending.
 
 ## The Problem
@@ -79,6 +81,19 @@ Older path-only transcripts remain available in the file browser when disconnect
 
 Choose **Bluetooth** and tap **Connect**. Both options use Bluetooth LE. USB requires [Web MIDI](https://caniuse.com/midi), which these options do not add.
 
+### Where to run the in-browser model
+
+Measured with three minutes of speech, speakers included.
+
+| Device | Verdict | What to expect |
+|---|---|---|
+| Mac with Apple silicon, Chrome/Edge/Brave | **Yes** | Whisper turbo on the GPU. An M-series Mac in Brave: 30 s of audio in about 4 s once the model is loaded. About 740 MB download. |
+| iPhone and iPad, Safari with WebGPU and JSPI | **With reservations** | Whisper turbo on the GPU, about as fast as the recording plays (iPhone 17 Pro Max: 3 min in about 2.5 min). About 570 MB download; the phone gets warm. Older iPhones and iPads are untested and may run out of the 2 GB of memory Safari gives a tab. |
+| Android phone | **Not recommended** | Whisper small, more mistakes, and slow (Pixel 7 Pro: 3 min in about 5 min; Whisper turbo three times the length of the recording). Use a cloud provider or a computer instead. |
+| Computer without WebGPU | Slow | Whisper small on the processor. |
+
+The page keeps the screen on while it works; a phone that goes to sleep freezes it.
+
 ## Quick Start
 
 ### Run Locally
@@ -119,3 +134,17 @@ Characteristic UUID: `36A339C2-991A-486A-ACFE-C840B39AE499`
 ## License
 
 MIT
+
+## Third-party models and libraries
+
+The in-browser provider downloads these models from Hugging Face on first use, each pinned to a fixed revision, and runs them with the libraries below. They keep their own licenses:
+
+| What | Used for | License |
+|---|---|---|
+| [Whisper](https://github.com/openai/whisper) by OpenAI, as ONNX files from [onnx-community](https://huggingface.co/onnx-community) (`whisper-large-v3-turbo_timestamped`, `whisper-small_timestamped`, `whisper-base_timestamped`) | speech to text with word times | MIT |
+| The same Whisper large-v3-turbo repacked for Safari on iPhone and iPad, [Ilba/whisper-large-v3-turbo_timestamped-webgpu-ios](https://huggingface.co/Ilba/whisper-large-v3-turbo_timestamped-webgpu-ios) | speech to text on iPhone and iPad | MIT |
+| [Silero VAD](https://github.com/snakers4/silero-vad) by the Silero Team, as [onnx-community/silero-vad](https://huggingface.co/onnx-community/silero-vad) | finding where speech is | MIT |
+| [pyannote segmentation 3.0](https://huggingface.co/pyannote/segmentation-3.0) by Hervé Bredin, as [onnx-community/pyannote-segmentation-3.0](https://huggingface.co/onnx-community/pyannote-segmentation-3.0) | speaker turns | MIT |
+| [WeSpeaker ResNet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) by the WeSpeaker authors, as [onnx-community/wespeaker-voxceleb-resnet34-LM](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM) | telling speakers apart | CC BY 4.0 |
+| [Transformers.js](https://github.com/huggingface/transformers.js) by Hugging Face (in `vendor/transformers/`) | running the models | Apache 2.0 |
+| [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) by Microsoft (in `vendor/transformers/`) | running the models | MIT |

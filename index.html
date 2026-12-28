@@ -130,6 +130,7 @@
                     <button id="transcribe-btn" class="primary" disabled>Transcribe</button>
                     <button id="cancel-transcribe-btn" class="small-btn danger hidden">Cancel</button>
                 </div>
+                <output id="transcribe-status" class="transcribe-status" aria-live="polite"></output>
                 <div class="transfer-buttons" style="margin-top: 8px;">
                     <button id="transcribe-all-btn" class="primary" disabled>Transcribe All</button>
                 </div>
@@ -145,6 +146,7 @@
             <div class="settings collapsed" id="settingsBlock">
                 <div class="settings-header" id="settingsToggle">
                     <span class="settings-title">Settings</span>
+                    <span class="settings-current" id="settings-current"></span>
                 </div>
                 <div class="settings-body">
                     <div class="settings-row inline-row">

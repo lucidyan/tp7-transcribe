@@ -26,9 +26,15 @@ def test_settings_toggle_collapse(page):
 
 # --- Default provider ---
 
-def test_default_provider_elevenlabs(page):
-    val = page.evaluate("document.getElementById('provider').value")
-    assert val == "elevenlabs"
+def test_default_provider_runs_in_the_browser(page):
+    page.evaluate("sessionStorage.setItem('tp7-test-app-default', '1'); localStorage.clear()")
+    page.reload()
+    page.wait_for_function("() => document.getElementById('provider').options.length > 0")
+    assert page.evaluate("document.getElementById('provider').value") == "browser-whisper"
+
+
+def test_saved_provider_choice_beats_the_default(page):
+    assert page.evaluate("document.getElementById('provider').value") == "elevenlabs"
 
 
 def test_all_builtin_providers_listed(page):

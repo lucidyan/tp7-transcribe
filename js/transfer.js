@@ -84,7 +84,9 @@ async function receive(job) {
             const elapsed = Date.now() - job.last;
             if (job.done || (stream.complete && elapsed >= 1000)) break;
             if (elapsed > 15000) throw new Error('Transfer stalled');
-            elements.transferBtn.textContent = 'Transferring ' + Math.floor(stream.count * 100 / range.blocks) + '%';
+            const percent = Math.floor(stream.count * 100 / range.blocks);
+            elements.transferBtn.textContent = 'Transferring ' + percent + '%';
+            elements.transferBtn.style.setProperty('--progress', percent + '%');
         }
         const samples = stream.finish(job.normalize);
         finished = true;
@@ -127,6 +129,7 @@ export async function runTransfer({ batch = false, resume = false } = {}) {
         state.transferredSamples = state.transferredFilename = state.transferredTake = state.lastWavBlob = null;
         elements.downloadBtn.disabled = true;
         elements.transferBtn.textContent = 'Transferring…';
+        elements.transferBtn.style.setProperty('--progress', '0%');
         updateButtonStates();
         log('Starting transfer...');
         const samples = await receive(job);
@@ -156,6 +159,7 @@ export async function runTransfer({ batch = false, resume = false } = {}) {
         return false;
     } finally {
         state.transfer = null;
+        elements.transferBtn.style.removeProperty('--progress');
         updateButtonStates();
     }
 }

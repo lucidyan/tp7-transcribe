@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { cmd, fileTransferPath, loadFileArgs, midi7bitUnpack, requestAudioArgs, uint32ToLE, wrapMidiMessage } from '../../js/lib/midi.js';
 import { parsePacket } from '../../js/lib/protocol.js';
 import { previewRange, previewStream } from '../../js/lib/preview.js';
-import { transcribePieces } from '../../js/browser-asr.js';
+import { readFile } from 'node:fs/promises';
+import { speechRanges } from '../../js/browser-asr.js';
 
 const packet = (command, args) => parsePacket(wrapMidiMessage(cmd(command, 0, args)));
 
@@ -92,16 +93,16 @@ test('embedded status bytes cannot report a successful session', () => {
 });
 
 
-test('in-browser recognition times each piece and skips silence', async () => {
-    const samples = new Int16Array(16000 * 70);
-    samples.fill(8000, 0, 16000 * 25);          // speech, then 20 s of silence, then speech
-    samples.fill(8000, 16000 * 45);
-    const heard = [];
-    const result = await transcribePieces(samples, async piece => { heard.push(piece.length); return ' text '; });
-    assert.equal(heard.reduce((a, b) => a + b, 0) <= samples.length, true);
-    assert.equal(result.segments[0].start, 0);
-    assert.equal(result.segments.at(-1).end, 70);
-    assert.ok(result.segments.every((s, i, all) => s.end > s.start && s.end <= 70 && (!i || s.start >= all[i-1].end)));
-    assert.equal(result.text, result.segments.map(() => 'text').join(' '));
-    assert.deepEqual(await transcribePieces(new Int16Array(16000), async () => 'ghost'), { text: '', segments: [] });
+test('speech ranges split at pauses, drop clicks and never overlap', () => {
+    const hops = s => Math.round(s * 16000 / 512);
+    const flags = new Uint8Array(hops(40));
+    flags.fill(1, hops(1), hops(6));       // 5 s of speech
+    flags.fill(1, hops(6.2), hops(8));     // a 0.2 s gap is the same sentence
+    flags.fill(1, hops(10), hops(10.1));   // a click after a pause
+    flags.fill(1, hops(15), hops(16));     // 1 s, too short to close at the next pause…
+    flags.fill(1, hops(17), hops(21));     // …so it joins this one
+    const ranges = speechRanges(flags, 16000 * 40).map(r => r.map(v => Math.round(v / 8000) / 2));
+    assert.deepEqual(ranges, [[1, 8], [15, 21]]);
+    assert.deepEqual(speechRanges(new Uint8Array(100), 51200), []);
 });
+
