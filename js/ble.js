@@ -10,7 +10,7 @@ import { parsePacket } from './lib/protocol.js';
 import { elements, log, debugLog, formatTime, sleep, updateAudioToggles } from './ui.js';
 import { state } from './state.js';
 import { describeTake, registerSeenFile, loadTranscriptions } from './storage.js';
-import { displaySavedTranscription } from './transcribe.js';
+import { displaySavedTranscription, showStreaming } from './transcribe.js';
 
 const DURATION_ESTIMATE_PADDING_SEC = 60;
 const DELAY_AFTER_CONNECT_MS = 300;
@@ -18,6 +18,79 @@ const DELAY_SESSION_INIT_MS = 2000;
 const DELAY_STOP_BEFORE_SEEK_MS = 100;
 const RECONNECT_DELAY_MS = 2000;
 const MAX_RECONNECT_ATTEMPTS = 5;
+
+/**
+ * Android's Bluetooth stack fails a GATT operation now and then, most often the first one after connecting,
+ * with "GATT operation failed for unknown reason" (a NetworkError). The same call a moment later succeeds.
+ * iOS and desktop do not show this, and other errors are not retried.
+ */
+async function gattRetry(operation, what) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await operation();
+        } catch (err) {
+            // Chromium names this one NotSupportedError, so the message is checked too.
+            if ((err?.name !== 'NetworkError' && !/unknown reason/.test(err?.message)) || attempt === 3) throw err;
+            log(`Bluetooth ${what} failed (${err.message}), retrying`);
+            await sleep(250 * attempt);
+        }
+    }
+}
+
+const SUBSCRIBE_TIMEOUT_MS = 1500; // a subscription that works answers within about 20 ms
+const SUBSCRIBE_ATTEMPTS = 8;
+
+/**
+ * Connect and subscribe. On Android 17 (Brave, Chromium 159) the browser discovers services twice after
+ * connecting and then, most of the time, never reports that the subscription went through, although the
+ * phone's log shows the TP-7 accepted it: startNotifications() hangs or fails, nothing can be sent, and
+ * the TP-7 hangs up some seconds later. Which way it goes is decided anew on every connection (measured
+ * on a Pixel 7 Pro: the fifth one worked), so a subscription that stays silent is cut short and the
+ * connection made again. The disconnect handler is off meanwhile: these drops are part of connecting.
+ */
+async function openPort(device) {
+    device.removeEventListener('gattserverdisconnected', onDisconnected);
+    try {
+        for (let attempt = 1; ; attempt++) {
+            const server = await gattRetry(() => device.gatt.connect(), 'connect');
+            const service = await gattRetry(() => server.getPrimaryService(TE_CUSTOM_SERVICE), 'service lookup');
+            const characteristic = await gattRetry(() => service.getCharacteristic(TE_CHARACTERISTIC), 'characteristic lookup');
+            const subscribed = await Promise.race([
+                characteristic.startNotifications().then(() => true, () => false),
+                sleep(SUBSCRIBE_TIMEOUT_MS).then(() => false)]);
+            if (subscribed && device.gatt.connected) return characteristic;
+            if (attempt === SUBSCRIBE_ATTEMPTS) throw new Error('TP-7 did not confirm the Bluetooth subscription. Turn Bluetooth off and on and try again.');
+            log(`Bluetooth subscription got no answer, connecting again (${attempt}/${SUBSCRIBE_ATTEMPTS - 1})`);
+            device.gatt.disconnect();
+            await sleep(500);
+        }
+    } finally {
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+    }
+}
+
+// Characteristics that refused a write without response on this page.
+const needsResponse = new WeakSet();
+
+/**
+ * Apple's Bluetooth stack accepts a "write without response" on any writable characteristic. Android refuses
+ * it ("GATT operation failed for unknown reason") unless the characteristic declares that kind of write.
+ * So: go by what the characteristic declares, and if a write without response is still refused, switch this
+ * characteristic to writes with response for good.
+ */
+async function gattWrite(port, packet) {
+    const declared = port.properties;
+    const withResponse = needsResponse.has(port) || (declared && !declared.writeWithoutResponse && declared.write);
+    if (withResponse) return port.writeValueWithResponse(packet);
+    try {
+        return await port.writeValueWithoutResponse(packet);
+    } catch (err) {
+        if (err?.name !== 'NetworkError' || !port.writeValueWithResponse) throw err;
+        needsResponse.add(port);
+        log('Bluetooth write without response refused, switching to writes with response');
+        return port.writeValueWithResponse(packet);
+    }
+}
 
 /**
  * Send BLE packet with debug logging
@@ -33,7 +106,7 @@ async function bleSend(packet, label, beforeSend) {
         }
         if (beforeSend) beforeSend();
         debugLog('TX', packet, label);
-        return port.writeValueWithoutResponse(packet);
+        return gattRetry(() => gattWrite(port, packet), label || 'write');
     });
     writes = op.catch(() => {});
     await op;
@@ -299,6 +372,14 @@ function applyTrackEvent(evt) {
         state.revision++;
         state.resume = null;
         if (state.currentFilename) resetTrackState();
+        // Coming back to a take whose audio was already transferred: it is still here, no second transfer.
+        const kept = parked.get(key);
+        if (kept) {
+            parked.delete(key);
+            Object.assign(state, kept);
+            elements.downloadBtn.disabled = false;
+            log('Transferred audio is still here');
+        }
         state.tp7CurrentPosition = 0;
         elements.tp7Seek.value = 0;
         elements.tp7Current.textContent = formatTime(0);
@@ -317,7 +398,8 @@ function applyTrackEvent(evt) {
     const revision = state.revision;
     loadTranscriptions().then(all => {
         if (state.selection !== key || state.revision !== revision) return;
-        if (all[key]?.text && !state.transcriptKey) {
+        // A transcription of this take still running shows its own text so far, not the saved one it will replace.
+        if (!showStreaming(key) && all[key]?.text && !state.transcriptKey) {
             displaySavedTranscription(all[key], key);
             log(`Loaded saved transcription`);
         }
@@ -325,8 +407,19 @@ function applyTrackEvent(evt) {
     });
 }
 
+// Audio of the last few takes left behind, by take key, so that stepping away and back does not lose it.
+// shortcut: three takes in memory, raise or move to IndexedDB if people hop between more.
+const parked = new Map();
+
 /** Reset state when user switches to a different track on TP-7 */
 function resetTrackState() {
+    if (state.transferredTake && state.transferredSamples && state.lastWavBlob) {
+        parked.set(state.transferredTake.key, {
+            transferredSamples: state.transferredSamples, transferredFilename: state.transferredFilename,
+            transferredTake: state.transferredTake, lastWavBlob: state.lastWavBlob, downloadName: state.downloadName
+        });
+        if (parked.size > 3) parked.delete(parked.keys().next().value);
+    }
     state.transferredSamples = null;
     state.transferredFilename = state.transferredTake = state.transcriptKey = null;
     state.lastWavBlob = null;
@@ -471,12 +564,10 @@ export async function connect() {
         state.bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
 
         log('Connecting...');
-        const server = await state.bleDevice.gatt.connect();
-
-        const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
-        state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
-
-        await state.characteristic.startNotifications();
+        const characteristic = await openPort(state.bleDevice);
+        state.characteristic = characteristic;
+        const can = characteristic.properties;
+        if (can) log(`Bluetooth characteristic: write ${can.write}, write without response ${can.writeWithoutResponse}, notify ${can.notify}`);
         state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
         state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
 
@@ -585,12 +676,7 @@ async function attemptReconnect() {
             if (reconnectWasCancelled(token) || !state.bleDevice || intentionalDisconnect) return;
 
             try {
-                const server = await state.bleDevice.gatt.connect();
-                if (reconnectWasCancelled(token)) return;
-                const service = await server.getPrimaryService(TE_CUSTOM_SERVICE);
-                state.characteristic = await service.getCharacteristic(TE_CHARACTERISTIC);
-
-                await state.characteristic.startNotifications();
+                state.characteristic = await openPort(state.bleDevice);
                 if (reconnectWasCancelled(token)) return;
                 state.characteristic.removeEventListener('characteristicvaluechanged', handleNotification);
                 state.characteristic.addEventListener('characteristicvaluechanged', handleNotification);
