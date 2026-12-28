@@ -1,67 +1,56 @@
 # TP-7 Transcriber
 
-Web app for transferring audio from [Teenage Engineering TP-7](https://teenage.engineering/products/tp-7) and transcribing with any ASR provider.
+A web app that pulls recordings off a [Teenage Engineering TP-7](https://teenage.engineering/products/tp-7) over Bluetooth or USB and turns them into text, in the browser. Nothing to install.
 
-## Transfer
+The TP-7's own app transcribes with small on-device Whisper models: slow, error-prone, few languages. This app sends the same recording to the engine you choose: Whisper running in your browser, a server of your own, or a cloud API.
 
-- Connect over Bluetooth or USB MIDI and wait for the active session. Disconnect before changing transport. The file list includes both saved transcripts and recordings seen in this session.
-- Transfer downloads the first track of the selected take as a 16 kHz mono speech preview. Download it as WAV or transcribe it. A cancelled transfer resumes from the last complete second within the same file and session.
-- For transcription without a cloud service, pick **In browser · Whisper** in Settings; it is the default. It runs inside the page, needs no API key, skips silence, times every word and labels speakers. It picks the model for the device, or you pick one yourself (turbo, small or base, next to it in the list). Models download once, each pinned to a fixed commit. With `"language": "auto"` it detects one language per recording, so set the language for recordings that mix two. See [Where to run the in-browser model](#where-to-run-the-in-browser-model).
-- The live test of these providers is opt-in, see `tests/test_v_browser_asr.py`.
-- See [protocol notes](docs/MIDI_SYSEX.md) for the stock 1.1.11 commands. Hardware validation is pending.
+It is a beta. The transfer protocol follows stock OS 1.1.11 and is covered by tests against a simulated recorder; testing on real hardware is still limited. See [known issues](docs/BUGS.md).
 
-## The Problem
+## What it does
 
-Official TP-7 app uses on-device Whisper (base/small models). Results are poor:
-- Slow CPU inference
-- High error rates
-- No punctuation
-- Limited languages
+- **Transfer over Bluetooth or USB MIDI.** One button downloads the first track of the selected take as a 16 kHz mono speech preview. A cancelled transfer resumes where it stopped. The preview can be saved as WAV.
+- **Transcribe with the engine you choose.** The default runs Whisper inside the page: no key, no upload. Cloud APIs and local servers are one menu away.
+- **Speakers, word times, 99 languages.** The in-browser engine skips silence, times every word and labels who is speaking. Cloud providers return what their API offers.
+- **Click a word to move the tape there.** Play, pause and seek stay in step with the recorder; audio can play on the TP-7, in the browser, or both.
+- **Transcribe All** works through every recording the app has seen in this session.
+- **Copy as text, SRT or JSON.** Transcripts are kept in the browser, per take, and can be exported and imported.
 
-## The Solution
+## Usage
 
-**Extensible transcription** - use any cloud ASR provider or self-hosted solution.
+1. Pick **Bluetooth** or **USB MIDI**, press **Connect** and choose the TP-7.
+2. Select a recording and press **Transfer**.
+3. Press **Transcribe**. The first run of the in-browser engine downloads its model once (see the table below for sizes).
+4. For another engine, open **Settings**, pick a provider and paste its API key.
 
-### Model Comparison
+Disconnect before switching between Bluetooth and USB.
 
-| Model | Parameters | Quant | WER* | Languages |
-|-------|-----------|-------|------|-----------|
-| [TP-7: ggml-base.en](https://huggingface.co/ggerganov/whisper.cpp) (Whisper) | 74M | full | ~10% | English |
-| [TP-7: ggml-small](https://huggingface.co/ggerganov/whisper.cpp) (Whisper) | 244M | full | ~6% | 57 |
-| OpenAI Whisper API | 1550M | — | ~3% | 57 |
-| ElevenLabs Scribe v2 | — | — | <3% | 90+ |
-| Groq Whisper large-v3-turbo | 809M | — | ~3% | 57 |
+## Transcription engines
 
-*WER = Word Error Rate on LibriSpeech test-clean (lower is better)
+| Engine | Needs | Notes |
+|---|---|---|
+| **In browser · Whisper** (default) | a browser with WebGPU for good speed | Picks the model for the device, or choose turbo, small or base yourself. Word times and speakers. |
+| **Local Whisper (whisper.cpp)** | `whisper-server` on localhost | Offline, no key. |
+| **Local Speaches** | a [Speaches](https://speaches.ai) server on localhost | Offline, no key. OpenAI-compatible, so vLLM works at the same URL. |
+| **ElevenLabs Scribe** | API key | Punctuation, audio events, 90+ languages. |
+| **OpenAI Whisper**, **Groq Whisper**, **Mistral Voxtral** | API key | One upload, text with segment times. |
+| **Deepgram Nova**, **AssemblyAI**, **Gladia**, **Speechmatics** | API key | Word times. The last three run as a job the app waits for. |
+| **OpenRouter** | API key | One key for many speech models; requests time out after 60 s. |
+| **Add Your Own** | endpoint URL | Any OpenAI-compatible transcription API: custom URL, auth header and request parameters. |
 
-### Built-in Providers
+With `"language": "auto"` the in-browser engine detects one language per recording; set the language for recordings that mix two.
 
-- **ElevenLabs Scribe** - Best quality, audio event detection ([docs](https://elevenlabs.io/docs/api-reference/speech-to-text/convert))
-- **OpenAI Whisper** - Reliable, widely used ([docs](https://platform.openai.com/docs/api-reference/audio/createTranscription))
-- **Groq** - Fastest, free tier available ([docs](https://console.groq.com/docs/speech-text))
-- **Local Whisper (whisper.cpp)** - Offline, no API key needed (localhost)
+### Where to run the in-browser model
 
-### Add Your Own
+Measured with three minutes of speech, speakers included.
 
-Any OpenAI-compatible API works:
-- Custom endpoint URL
-- Custom auth headers
-- Custom request parameters
+| Device | Verdict | What to expect |
+|---|---|---|
+| Mac with Apple silicon, Chrome/Edge/Brave | **Yes** | Whisper turbo on the GPU. An M-series Mac in Brave: 30 s of audio in about 4 s once the model is loaded. About 740 MB download. |
+| iPhone and iPad, Safari with WebGPU and JSPI | **With reservations** | Whisper turbo on the GPU, about as fast as the recording plays (iPhone 17 Pro Max: 3 min in about 2.5 min). About 570 MB download; the phone gets warm. Older iPhones and iPads are untested and may run out of the 2 GB of memory Safari gives a tab. |
+| Android phone | **Not recommended** | Whisper small, more mistakes, and slow (Pixel 7 Pro: 3 min in about 5 min; Whisper turbo three times the length of the recording). Use a cloud provider or a computer instead. |
+| Computer without WebGPU | Slow | Whisper small on the processor. |
 
-## Features
-
-- **Bluetooth Transfer** - Connect via Web Bluetooth, transfer recordings
-- **USB MIDI Transfer** - Connect a wired TP-7 via the Web MIDI API — same control, status, and audio transfer as Bluetooth
-- **Mobile Playback** - Optional simultaneous playback on phone and TP-7 (low quality)
-- **Playback Control** - Play/pause/seek synced with TP-7
-- **Word Timestamps** - Click to seek, visual density on timeline
-- **Transcription History** - Save, import, and export transcriptions
-
-### Transcript history
-
-New transcripts are saved in encrypted browser storage with the full recording path, recorder time, frame count, rate and track count. The app uses the recorder serial when available, otherwise the browser’s device or port ID when available. Two recordings with the same name can have separate transcripts. A result that arrives after you select another take is saved with the take that supplied the audio. Files with identical reported metadata on the same recorder cannot be distinguished by that metadata alone.
-
-Older path-only transcripts remain available in the file browser when disconnected and in JSON exports. To link one, select its recording on the TP-7 and choose **Use for this take** on the earlier history row. That copies the transcript to the selected take and keeps the older entry. Exports and imports preserve both.
+The page keeps the screen on while it works; a phone that goes to sleep freezes it.
 
 ## Browser Support
 
@@ -81,55 +70,45 @@ Older path-only transcripts remain available in the file browser when disconnect
 
 Choose **Bluetooth** and tap **Connect**. Both options use Bluetooth LE. USB requires [Web MIDI](https://caniuse.com/midi), which these options do not add.
 
-### Where to run the in-browser model
+## Transcript history
 
-Measured with three minutes of speech, speakers included.
+Transcripts are saved in encrypted browser storage together with the recording's path, recorder time, length, rate and track count, and the recorder's serial when it is available. Two recordings with the same name keep separate transcripts. A result that arrives after you select another take is saved with the take that supplied the audio.
 
-| Device | Verdict | What to expect |
-|---|---|---|
-| Mac with Apple silicon, Chrome/Edge/Brave | **Yes** | Whisper turbo on the GPU. An M-series Mac in Brave: 30 s of audio in about 4 s once the model is loaded. About 740 MB download. |
-| iPhone and iPad, Safari with WebGPU and JSPI | **With reservations** | Whisper turbo on the GPU, about as fast as the recording plays (iPhone 17 Pro Max: 3 min in about 2.5 min). About 570 MB download; the phone gets warm. Older iPhones and iPads are untested and may run out of the 2 GB of memory Safari gives a tab. |
-| Android phone | **Not recommended** | Whisper small, more mistakes, and slow (Pixel 7 Pro: 3 min in about 5 min; Whisper turbo three times the length of the recording). Use a cloud provider or a computer instead. |
-| Computer without WebGPU | Slow | Whisper small on the processor. |
+Transcripts saved by older versions, by path only, stay available in the file list and in exports. To attach one to a take, select the recording on the TP-7 and choose **Use for this take** on the older row.
 
-The page keeps the screen on while it works; a phone that goes to sleep freezes it.
+## Run locally
 
-## Quick Start
-
-### Run Locally
-
-Web Bluetooth and Web MIDI SysEx require HTTPS. See [docs/DEV.md](docs/DEV.md) for full details.
+Web Bluetooth and Web MIDI need HTTPS. Details are in [docs/DEV.md](docs/DEV.md).
 
 ```bash
-# Generate self-signed certs (one time)
 openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes -subj '/CN=localhost'
+```
 
-# Start dev server
+```bash
 python3 serve.py
 ```
 
-Open https://localhost:8443 (accept the certificate warning).
+Open https://localhost:8443 and accept the certificate warning.
 
-### Usage
+The dev server sends the two cross-origin isolation headers that let the in-browser engine use several processor threads. A static host that cannot send them, such as GitHub Pages, still works: the GPU path is unaffected and the processor path is slower.
 
-1. Pick transport (Bluetooth / USB MIDI) → **Connect** → select TP-7
-2. **Transfer** → download audio
-3. **Settings** → add API key
-4. **Transcribe**
+Tests: `bash tests/unit/run.sh` for the unit tests, `pytest tests` for the browser tests (Playwright). Tests that need a real TP-7, a live API key or a downloaded model are opt-in.
 
 ## Technical
 
-**Communication**: TP-7 MIDI SysEx protocol over Web Bluetooth or Web MIDI (wired USB). Audio streams as raw 0x02/0x03 data packets over BLE, and as AUDIO_DATA (0x47) SysEx over USB MIDI.
+**Protocol.** TP-7 MIDI SysEx over Web Bluetooth or Web MIDI, stock OS 1.1.11 commands only. See [docs/MIDI_SYSEX.md](docs/MIDI_SYSEX.md) if you want to build your own client.
 Service UUID: `CC12911C-CE96-4100-9DB2-35B1B534D5CF`
 Characteristic UUID: `36A339C2-991A-486A-ACFE-C840B39AE499`
 
-**Audio**: TP-7 streams IMA/DVI ADPCM, decoded to 16-bit PCM WAV in browser
+**Audio.** The recorder streams IMA/DVI ADPCM at 16 kHz mono, decoded to 16-bit PCM WAV in the browser.
 
-**Security**: API keys and transcriptions are stored locally in this browser. Use scoped API keys and avoid shared machines; browser storage is accessible to anyone with access to this browser profile.
+**Privacy.** API keys and transcripts stay in this browser's storage. With the in-browser engine the audio never leaves the device; with a cloud provider it goes to that provider only. Use scoped API keys and avoid shared machines.
 
 ## Related
 
-[TP7-MIDI](https://github.com/lucidyan/tp7-midi) is a companion web app for controlling the TP-7 over MIDI and Bluetooth: playback, recording, cue points and loops. [Open the live app](https://lucidyan.github.io/tp7-midi).
+[TP7-MIDI](https://github.com/lucidyan/tp7-midi) is the companion web app for controlling the TP-7 over MIDI and Bluetooth: playback, recording, cue points and loops. [Open the live app](https://lucidyan.github.io/tp7-midi).
+
+Not affiliated with Teenage Engineering.
 
 ## License
 
