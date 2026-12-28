@@ -221,7 +221,7 @@ export function createProviderSettingsController() {
         btn.id = 'clear-api-key-btn';
         btn.type = 'button';
         btn.textContent = 'Clear key';
-        btn.style.cssText = 'margin-left:0.5em;font-size:0.85em;';
+        btn.className = 'small-btn';
         btn.addEventListener('click', async () => {
             await saveApiKey(elements.providerSelect.value, '');
             elements.apiKeyInput.value = '';
