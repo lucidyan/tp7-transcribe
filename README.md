@@ -1,6 +1,8 @@
 # TP-7 Transcriber
 
-https://github.com/user-attachments/assets/0b8e3597-73cc-4237-8825-2f3ea3949fac
+
+https://github.com/user-attachments/assets/0534db7f-967e-4848-a362-b61d530f1f52
+
 
 ## ▶ [Open the app: lucidyan.github.io/tp7-transcribe](https://lucidyan.github.io/tp7-transcribe)
 
