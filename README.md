@@ -1,10 +1,8 @@
 # TP-7 Transcriber
 
-A web app that pulls recordings off a [Teenage Engineering TP-7](https://teenage.engineering/products/tp-7) over Bluetooth or USB and turns them into text, in the browser. Nothing to install.
+## ▶ [Open the app: lucidyan.github.io/tp7-transcribe](https://lucidyan.github.io/tp7-transcribe)
 
-**Live app:** https://lucidyan.github.io/tp7-transcribe
-
-**Companion app:** [TP7-MIDI](https://github.com/lucidyan/tp7-midi) controls the recorder (playback, recording, cue points, loops): https://lucidyan.github.io/tp7-midi
+A web app that pulls recordings off a Teenage Engineering TP-7 over Bluetooth or USB and turns them into text, in the browser. Nothing to install.
 
 The TP-7's own app transcribes with small on-device Whisper models: slow, error-prone, few languages. This app sends the same recording to the engine you choose: Whisper running in your browser, a server of your own, or a cloud API.
 
