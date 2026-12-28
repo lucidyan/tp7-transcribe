@@ -2,6 +2,10 @@
 
 A web app that pulls recordings off a [Teenage Engineering TP-7](https://teenage.engineering/products/tp-7) over Bluetooth or USB and turns them into text, in the browser. Nothing to install.
 
+**Live app:** https://lucidyan.github.io/tp7-transcribe
+
+**Companion app:** [TP7-MIDI](https://github.com/lucidyan/tp7-midi) controls the recorder (playback, recording, cue points, loops): https://lucidyan.github.io/tp7-midi
+
 The TP-7's own app transcribes with small on-device Whisper models: slow, error-prone, few languages. This app sends the same recording to the engine you choose: Whisper running in your browser, a server of your own, or a cloud API.
 
 It is a beta. The transfer protocol follows stock OS 1.1.11 and is covered by tests against a simulated recorder; testing on real hardware is still limited. See [known issues](docs/BUGS.md).
@@ -10,7 +14,7 @@ It is a beta. The transfer protocol follows stock OS 1.1.11 and is covered by te
 
 - **Transfer over Bluetooth or USB MIDI.** One button downloads the first track of the selected take as a 16 kHz mono speech preview. A cancelled transfer resumes where it stopped. The preview can be saved as WAV.
 - **Transcribe with the engine you choose.** The default runs Whisper inside the page: no key, no upload. Cloud APIs and local servers are one menu away.
-- **Speakers, word times, 99 languages.** The in-browser engine skips silence, times every word and labels who is speaking. Cloud providers return what their API offers.
+- **Speakers, word times, 99 languages.** The in-browser engine skips silence, times every word and labels who is speaking; its Whisper models cover 99 languages (turbo adds Cantonese). Cloud providers return what their API offers.
 - **Click a word to move the tape there.** Play, pause and seek stay in step with the recorder; audio can play on the TP-7, in the browser, or both.
 - **Transcribe All** works through every recording the app has seen in this session.
 - **Copy as text, SRT or JSON.** Transcripts are kept in the browser, per take, and can be exported and imported.
