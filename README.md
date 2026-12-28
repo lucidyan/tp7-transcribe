@@ -1,5 +1,7 @@
 # TP-7 Transcriber
 
+https://github.com/user-attachments/assets/0b8e3597-73cc-4237-8825-2f3ea3949fac
+
 ## ▶ [Open the app: lucidyan.github.io/tp7-transcribe](https://lucidyan.github.io/tp7-transcribe)
 
 A web app that pulls recordings off a Teenage Engineering TP-7 over Bluetooth or USB and turns them into text, in the browser. Nothing to install.
